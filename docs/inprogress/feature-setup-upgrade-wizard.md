@@ -1,7 +1,7 @@
 <!-- TRIAGE (first pass · 2026-11-28) -->
 > **Type:** Feature · **Status:** 🟦 Proposal
 > **Assurance:** Strict (changes how `upgrade` and `init.sh` write adopter files, the upstream record and the version stamps; adds a command-policy floor row; project baseline is Standard)
-> Phase 4 of [harness configurability](product-harness-configurability.md) (area D). `upgrade` and `init.sh` walk each merge candidate on a terminal (keep, take, edit or defer) and advance the version once none is left. `upgrade` adds new config keys. A new `agentic-flow setup` chooses station CLIs and plan defaults through `roles set` and `config set`. Draft 4, written against `0.21.0` (`2fee56b`). Owner decisions recorded 2026-11-28: all four recommendations in *Open questions* accepted. Drafts 2–4 answer the first three reviews (see *Revision history*). Next: re-review, then owner approval.
+> Phase 4 of [harness configurability](product-harness-configurability.md) (area D). `upgrade` and `init.sh` walk each merge candidate on a terminal (keep, take, edit or defer) and advance the version once none is left. `upgrade` adds new config keys. A new `agentic-flow setup` chooses station CLIs and plan defaults through `roles set` and `config set`. Draft 5, written against `0.21.0` (`2fee56b`). Owner decisions recorded 2026-11-28: all four recommendations in *Open questions* accepted. Drafts 2–5 answer the first four reviews (see *Revision history*). Next: re-review, then owner approval.
 
 # Feature — Setup and upgrade wizards
 
@@ -151,7 +151,7 @@ upgrade (terminal on stdin, no --yes, not bridged):
   hand-only paths: .claude/settings.json and .codex/hooks.json, the registrations
     upgrade already keeps from --force and migrate_guards rewrites only after
     activation passes. The walk never changes them
-upgrade --yes (any stdin), or a bridged run (--confirmed, from a pre-0.20 CLI): no walk;
+upgrade --yes or --force (any stdin), or a bridged run (--confirmed, from a pre-0.20 CLI): no walk;
   apply → upstream write → config init --missing → guard migration → as today
 upgrade without --yes and without a terminal: unchanged — dies before fetching or writing
 config init --missing: via the root's scripts/lib/config.sh, after candidate resolution,
@@ -189,9 +189,10 @@ init.sh with --yes, no terminal, a target outside Git (git init declined), or a 
   "setup supports only a Git top-level adoption; use roles set and config set")
 
 agentic-flow setup                         # no flags but --help
-  root: the Git top level, which doctor --stations also probes. Refuse (exit 2) when
-    find_root names a different directory (a nested adoption), so roles, config and the
-    probe always act on one project
+  root: the project holding the invoked CLI (dirname of the resolved scripts/agentic-flow,
+    then ..), never a stamp lookup. Refuse (exit 2) unless that root is the Git top
+    level, which doctor --stations probes. A nested child, pending or installed, runs
+    its own CLI and is refused, so it never writes to the parent
   no terminal → print the command forms below, exit 2
   stations: for executor, reviewer: offer the CLIs in {claude, codex, opencode} whose
     profile under config/stations/ exists and whose binary is on PATH, plus manual;
@@ -305,6 +306,14 @@ None open. The owner accepted all four recommendations on 2026-11-28:
      adoption resolves them by a hand merge and deleting the candidate (scenario 22).
   4. `setup` and init's automatic call require the target to be the Git top level, so
      roles, config and the probe act on one project (scenario 17).
+- **Draft 5 (2026-11-28)**, answering the fourth review:
+  1. `setup` takes its root from the invoked CLI's location, not a stamp lookup, so a
+     pending nested child can't resolve to its parent. Scenario 17 covers a pending and
+     an installed child.
+  2. The promotion invariant keeps `--force`'s existing override, and `--force` never
+     walks (scenario 23).
+  3. Scenario 21 uses a path whose live bytes equal upstream, so only the new disk check
+     keeps it pending.
 
 ---
 
@@ -394,8 +403,10 @@ into a helper that answers prompts in order.
     - Declining `git init` for a target outside Git skips setup, prints the hint, and
       exits 0.
     - A target nested below a parent repo's top level skips setup and prints the
-      nested hint. There, `scripts/agentic-flow setup` exits 2 without writing to the
-      parent's `.agentic-flow-roles` or `.agentic-flow/config`.
+      nested hint.
+    - The parent has an installed stamp. With the child pending (candidate stamp only),
+      and again with the child installed, the child's `scripts/agentic-flow setup` exits
+      2. The parent's `.agentic-flow-roles` and `.agentic-flow/config` are unchanged.
 18. **Policy.** `agentic-flow setup` is denied for agents in all three runtimes.
 19. **Mixed resume.** As scenario 10, but `k` on `CLAUDE.md` and `d` on `Makefile`. A
     second `init.sh` creates no `CLAUDE.md` candidate. Its `accepted=` row is unchanged,
@@ -403,14 +414,19 @@ into a helper that answers prompts in order.
     scenario 10. A re-export after the release changes `CLAUDE.md` upstream does offer it.
 20. **Bridged run.** A pre-0.20 CLI fixture runs `upgrade --yes` on a terminal. It
     bridges with `--confirmed`, shows no menu, and leaves candidates as today.
-21. **Interrupted take.** The live `CLAUDE.md` holds the candidate's rendered bytes,
-    but the candidate and its `offered=` row remain, as after an interrupted `t`. A
-    rerun of `init.sh` with `--yes` leaves the candidate version and writes no
-    `.agentic-flow-version`. On a terminal, the walk offers the path, and `k` promotes.
+21. **Interrupted take.** An unrendered path (`scripts/doctor.sh`) holds bytes identical
+    to upstream, but its candidate and `offered=` row remain, as after an interrupted
+    `t`. Every other path is settled. A rerun of `init.sh --yes` classifies it `same`,
+    yet writes no `.agentic-flow-version`; only the disk check keeps it pending. On a
+    terminal, the walk offers it, and `k` promotes.
 22. **Guard files at adoption.** `init.sh` on a terminal into a repo with its own
     `.claude/settings.json`: the walk lists it as `merge by hand`, never prompts, and
     leaves it byte-identical, and no version is stamped. After the adopter merges it and
     deletes the candidate, a rerun stamps the version.
+23. **Force.** `upgrade --force` keeps today's override. With a pending
+    `.claude/settings.json` candidate and guards active, it writes
+    `.agentic-flow-version`, leaves that candidate in place, and shows no walk. If guard
+    migration is pending, it does not stamp.
 
 ## Invariants
 
@@ -423,8 +439,9 @@ into a helper that answers prompts in order.
   upstream bytes change. Acknowledged means `k`, `t`, `--merged`, or deleting every
   candidate, as `upgrade` already reads it. Export and upgrade read the record the
   same way.
-- No version stamp is written while any `.agentic-new*` file remains, whether by export,
-  init or upgrade.
+- Without `--force`, no version stamp is written while any `.agentic-new*` file remains,
+  whether by export, init or upgrade. `--force` keeps its existing override, except while
+  guard migration is pending.
 - Both `init.sh` and `upgrade` walk with the two guard registrations as hand-only paths.
 - Only an explicit `k` or `t` acknowledges. `d`, `q`, EOF, repeated unknown answers and
   failures never do.
@@ -456,7 +473,7 @@ step lands as its own commit on that branch and closes its issue with `Fixes #N`
 
 ## Definition of done (whole brief)
 - Every step's DoD is met, and `make check` and `make test` are green.
-- Scenarios 1–22 are covered by named tests.
+- Scenarios 1–23 are covered by named tests.
 - `ADOPTION.md` covers setup, the walk, the `--yes` path and the stuck-adoption rerun.
 - `CHANGELOG.md` has a 0.22.0 entry. It tells 0.21 adopters to rerun `upgrade` once, and
   to merge an edited `scripts/agentic-flow` and run `--merged` on it first.
@@ -489,7 +506,7 @@ make test                   # end of brief
   `migrate_guards`, so guard migration checks what the walk left. Call it only when all
   of these hold:
   - stdin is a terminal;
-  - `--yes` was not given;
+  - neither `--yes` nor `--force` was given;
   - the run is not bridged (`--confirmed`). A pre-0.20 bridge does not forward `--yes`,
     and those adopters rerun anyway.
 
@@ -504,7 +521,7 @@ make test                   # end of brief
 - Replace the closing hint: rerun `scripts/agentic-flow upgrade` in a terminal to walk
   the candidates, or merge by hand and use `upgrade --merged <path>`.
 
-**Test:** scenarios 1 (upgrade part), 2–9, 14 and 20.
+**Test:** scenarios 1 (upgrade part), 2–9, 14, 20 and 23.
 
 **DoD:** an upgrade on a terminal can finish with every candidate resolved and the
 version advanced, and any upgrade adds missing config keys.
@@ -588,8 +605,9 @@ notes describe all three steps.
 - At the end of interactive `init.sh`, run `scripts/agentic-flow setup` in the target
   only when the target is its Git top level. Otherwise (outside Git, `git init`
   declined, or nested), and with `--yes` or no terminal, print the matching hint.
-- `setup` uses the Git top level as its root, the one `doctor --stations` probes. It
-  exits 2 outside Git, and when `find_root` names another directory, before any write.
+- `setup`'s root is the project of the invoked CLI, resolved through symlinks as
+  `status` does, and never a stamp lookup. It must be the Git top level that
+  `doctor --stations` probes; otherwise `setup` exits 2 before any write.
 - Add deny rows for `setup` in the same six forms as `uninstall`, regenerate the native
   rules, and update `docs/reference/command-policy-coverage.md`.
 - Update the usage text, `ADOPTION.md` (setup; *Upgrading*: the walk, `--yes`, a rerun
