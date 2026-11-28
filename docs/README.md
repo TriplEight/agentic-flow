@@ -133,6 +133,7 @@ TRIAGE header. Don't edit between the markers by hand.
 | feature-upgrade-surface | Feature | ✅ Done | done |
 | product-roadmap-history | Product Analysis | ✅ Decided | done |
 | feature-role-signing | Feature | 🟦 Proposal | inprogress |
+| feature-setup-upgrade-wizard | Feature | 🟦 Proposal | inprogress |
 | product-harness-configurability | Product Analysis | ✅ Decided | inprogress |
 | product-harness-factory-optimization | Product Analysis | ✅ Decided | inprogress |
 <!-- END: generated index -->
