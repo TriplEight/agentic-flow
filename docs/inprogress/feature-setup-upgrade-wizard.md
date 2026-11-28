@@ -1,7 +1,7 @@
 <!-- TRIAGE (first pass · 2026-11-28) -->
 > **Type:** Feature · **Status:** 🟦 Proposal
 > **Assurance:** Strict (changes how `upgrade` and `init.sh` write adopter files, the upstream record and the version stamps; adds a command-policy floor row; project baseline is Standard)
-> Phase 4 of [harness configurability](product-harness-configurability.md) (area D). `upgrade` and `init.sh` walk each merge candidate on a terminal (keep, take, edit or defer) and advance the version once none is left. `upgrade` adds new config keys. A new `agentic-flow setup` chooses station CLIs and plan defaults through `roles set` and `config set`. Draft 5, written against `0.21.0` (`2fee56b`). Owner decisions recorded 2026-11-28: all four recommendations in *Open questions* accepted. Drafts 2–5 answer the first four reviews (see *Revision history*). Next: re-review, then owner approval.
+> Phase 4 of [harness configurability](product-harness-configurability.md) (area D). `upgrade` and `init.sh` walk each merge candidate on a terminal (keep, take, edit or defer) and advance the version once none is left. `upgrade` adds new config keys. A new `agentic-flow setup` chooses station CLIs and plan defaults through `roles set` and `config set`. Draft 6, written against `0.21.0` (`2fee56b`). Owner decisions recorded 2026-11-28: all four recommendations in *Open questions* accepted. Drafts 2–6 answer the first five reviews (see *Revision history*). Next: re-review, then owner approval.
 
 # Feature — Setup and upgrade wizards
 
@@ -150,10 +150,13 @@ upgrade (terminal on stdin, no --yes, not bridged):
     → pending recount → stamp
   hand-only paths: .claude/settings.json and .codex/hooks.json, the registrations
     upgrade already keeps from --force and migrate_guards rewrites only after
-    activation passes. The walk never changes them
-upgrade --yes or --force (any stdin), or a bridged run (--confirmed, from a pre-0.20 CLI): no walk;
-  apply → upstream write → config init --missing → guard migration → as today
-upgrade without --yes and without a terminal: unchanged — dies before fetching or writing
+    activation passes. The walk never changes them. The list stays in upgrade_cmd,
+    in the installed CLI, next to its existing --force case; the fetched library
+    only receives it as arguments
+upgrade with --yes, or with --force, or a bridged run (--confirmed, from a pre-0.20 CLI):
+  no walk; apply → upstream write → config init --missing → guard migration → as today
+upgrade without --yes and without a terminal (with or without --force): unchanged —
+  dies before fetching or writing
 config init --missing: via the root's scripts/lib/config.sh, after candidate resolution,
   so a registry taken in the walk is read; a failure warns and does not fail the upgrade
 
@@ -170,8 +173,8 @@ export promotion: pending = files classified candidate/pending, plus 1 if any
 init.sh (terminal, no --yes), after the token check:
   define payload_walk_render for the paths init renders (CLAUDE.md, AGENTS.md, Makefile,
     templates/ci/ci.yml, .agentic-flow-review-policy), reusing init's own rendering on
-    the temp copy; walk with the same hand-only paths as upgrade
-    (.claude/settings.json, .codex/hooks.json). The operator merges those by hand and
+    the temp copy; walk with the same two hand-only paths, written as init's own
+    literal (.claude/settings.json, .codex/hooks.json). The operator merges those by hand and
     deletes the candidate. The next init then reads the offer as acknowledged (above)
     and can promote
   if no .agentic-new* remains, in this order:
@@ -191,8 +194,11 @@ init.sh with --yes, no terminal, a target outside Git (git init declined), or a 
 agentic-flow setup                         # no flags but --help
   root: the project holding the invoked CLI (dirname of the resolved scripts/agentic-flow,
     then ..), never a stamp lookup. Refuse (exit 2) unless that root is the Git top
-    level, which doctor --stations probes. A nested child, pending or installed, runs
-    its own CLI and is refused, so it never writes to the parent
+    level of the working directory, the one doctor --stations probes. So setup runs
+    only from inside its own top-level project: a nested child (pending or installed)
+    and another repo's CLI invoked by path or symlink are both refused before any write
+  delegated commands: run with cwd = root, so roles, config and the probe resolve the
+    project setup validated
   no terminal → print the command forms below, exit 2
   stations: for executor, reviewer: offer the CLIs in {claude, codex, opencode} whose
     profile under config/stations/ exists and whose binary is on PATH, plus manual;
@@ -203,8 +209,9 @@ agentic-flow setup                         # no flags but --help
   writes: roles set <station> <cli> --scope <scope> and config set <key> <value>,
     for changed answers only
   probe: "Run the station probes now? They launch each assigned CLI once. [Y/n]"
-  prints: "Equivalent commands:" then one line per write and probe run
-  exit: 0; 1 if a probe failed; 2 usage / no terminal / not a Git work tree
+  prints: "Equivalent commands (run from <root>):" then one scripts/agentic-flow line
+    per write and probe run
+  exit: 0; 1 if a probe failed; 2 usage / no terminal / root mismatch
 
 roles_load without a github.com origin: the operator layer is empty (as config's is);
   roles set --scope operator still exits 2 with today's message
@@ -314,6 +321,15 @@ None open. The owner accepted all four recommendations on 2026-11-28:
      walks (scenario 23).
   3. Scenario 21 uses a path whose live bytes equal upstream, so only the new disk check
      keeps it pending.
+- **Draft 6 (2026-11-28)**, answering the fifth review:
+  1. `setup` also requires the working directory's Git top level to be its CLI's root.
+     It runs the delegated commands from that root, and its replay commands name it, so
+     another repo's CLI invoked by path or symlink is refused (scenario 17).
+  2. Rolled back draft 4's shared guard list in `payload-apply.sh`. The list stays in
+     the installed `upgrade_cmd` next to its existing `--force` case, so a forced
+     upgrade to an older ref keeps both exceptions. Init writes its own literal
+     (scenario 23).
+  3. The interface says `--force` without a terminal still needs `--yes`.
 
 ---
 
@@ -407,6 +423,9 @@ into a helper that answers prompts in order.
     - The parent has an installed stamp. With the child pending (candidate stamp only),
       and again with the child installed, the child's `scripts/agentic-flow setup` exits
       2. The parent's `.agentic-flow-roles` and `.agentic-flow/config` are unchanged.
+    - From inside repo B, running repo A's `setup` by absolute path, and through a
+      symlink on `PATH`, exits 2. Neither repo's roles or config changes, and no probe
+      runs.
 18. **Policy.** `agentic-flow setup` is denied for agents in all three runtimes.
 19. **Mixed resume.** As scenario 10, but `k` on `CLAUDE.md` and `d` on `Makefile`. A
     second `init.sh` creates no `CLAUDE.md` candidate. Its `accepted=` row is unchanged,
@@ -423,10 +442,13 @@ into a helper that answers prompts in order.
     `.claude/settings.json`: the walk lists it as `merge by hand`, never prompts, and
     leaves it byte-identical, and no version is stamped. After the adopter merges it and
     deletes the candidate, a rerun stamps the version.
-23. **Force.** `upgrade --force` keeps today's override. With a pending
+23. **Force.** `upgrade --yes --force` keeps today's override. With a pending
     `.claude/settings.json` candidate and guards active, it writes
     `.agentic-flow-version`, leaves that candidate in place, and shows no walk. If guard
-    migration is pending, it does not stamp.
+    migration is pending, it does not stamp. `--force` without `--yes` and without a
+    terminal still dies before fetching. `upgrade --yes --force --ref <ref>`, where the
+    fixture ref's library has no walker, with activation forced to fail: both
+    registrations are byte-identical, and the version is not stamped.
 
 ## Invariants
 
@@ -511,8 +533,9 @@ make test                   # end of brief
     and those adopters rerun anyway.
 
   Pass `.claude/settings.json` and `.codex/hooks.json` as hand-only paths, the same two
-  that the `--force` loop already protects. Name them once in `payload-apply.sh`, and
-  have the `--force` exception read that list too. Guard the call with `declare -F` so a
+  that the `--force` loop already protects. Keep the list in `upgrade_cmd` itself, next
+  to that `--force` case, never in the fetched library, so an older `--ref` keeps both
+  exceptions. Guard the call with `declare -F` so a
   `--ref` to an older release skips it. Leave the non-terminal confirmation refusal as
   it is.
 - Run `config init --missing` through `$root/scripts/lib/config.sh` after the walk (or
@@ -551,7 +574,7 @@ version advanced, and any upgrade adds missing config keys.
 - Define `payload_walk_render` with those functions for the five rendered paths. A
   rerun's suffixed raw candidate is then rendered before it is shown, and a stale
   unsuffixed one is never shown.
-- Walk with f-1's shared list of hand-only guard paths.
+- Walk with the same two hand-only guard paths, as init's own literal.
 - After the token check, and only when `YES=false` and stdin is a terminal, call the walk
   if any `.agentic-new*` exists. If none remains, promote in the *Interface* order:
   1. Write the installation record. Pass `--claude-only`'s exclusions as
@@ -606,8 +629,10 @@ notes describe all three steps.
   only when the target is its Git top level. Otherwise (outside Git, `git init`
   declined, or nested), and with `--yes` or no terminal, print the matching hint.
 - `setup`'s root is the project of the invoked CLI, resolved through symlinks as
-  `status` does, and never a stamp lookup. It must be the Git top level that
-  `doctor --stations` probes; otherwise `setup` exits 2 before any write.
+  `status` does, and never a stamp lookup. It must equal the working directory's Git
+  top level; otherwise `setup` exits 2 before any write. Run the delegated `roles`,
+  `config` and `doctor --stations` with that root as the working directory, and print
+  the replay commands as `scripts/agentic-flow …` lines to run from that root.
 - Add deny rows for `setup` in the same six forms as `uninstall`, regenerate the native
   rules, and update `docs/reference/command-policy-coverage.md`.
 - Update the usage text, `ADOPTION.md` (setup; *Upgrading*: the walk, `--yes`, a rerun
