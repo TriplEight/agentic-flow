@@ -5,7 +5,7 @@
 #   scripts/init.sh <target-dir> --name <kebab> [--stack <profile>]
 #                   [--owner-login <login>] [--claude-only] [--git-init] [--yes] [--dry-run]
 #
-# Without --yes, a terminal run offers to resolve merge candidates.
+# Without --yes, a terminal run offers to resolve merge candidates and runs setup at the Git root.
 # Non-terminal runs leave the candidates for a hand merge.
 set -euo pipefail
 
@@ -385,4 +385,15 @@ echo
 echo "Initialized agentic-flow scaffold in $TARGET_ABS."
 if [ "$YES" = true ]; then
   echo "Ran non-interactively with --yes."
+fi
+
+setup_hint='run scripts/agentic-flow setup in a terminal to choose stations and plan defaults.'
+if ! git_root=$(git -C "$TARGET_ABS" rev-parse --show-toplevel 2>/dev/null); then
+  echo "After git init and adding a GitHub origin, $setup_hint"
+elif [ "$TARGET_ABS" != "$git_root" ]; then
+  echo 'Next: setup supports only a Git top-level adoption; use roles set and config set.'
+elif [ "$YES" = true ] || [ ! -t 0 ]; then
+  echo "Next: $setup_hint"
+else
+  (cd "$TARGET_ABS" && scripts/agentic-flow setup)
 fi

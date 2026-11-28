@@ -240,6 +240,8 @@ to reconcile the plan without launching stations.</p>
     <code>roles set</code>, <code>unset</code> or <code>manual</code> to change how a station runs.</td></tr>
     <tr><td><code>agentic-flow config explain &lt;key&gt;</code></td><td>Show a setting's
     value, tier and source. Use <code>config list</code> for all settings.</td></tr>
+    <tr><td><code>agentic-flow setup</code></td><td>Choose station assignments and plan
+    defaults at the Git project root, then optionally run station probes.</td></tr>
     <tr><td><code>agentic-flow doctor --stations</code></td><td>Check station launchers and
     command policies before running the controller.</td></tr>
     <tr><td><code>agentic-flow token &lt;role&gt; --check</code></td><td>Check the configured
@@ -251,8 +253,8 @@ to reconcile the plan without launching stations.</p>
     <tr><td><code>agentic-flow diff</code></td><td>Preview the changes in a published
     scaffold revision.</td></tr>
     <tr><td><code>agentic-flow upgrade</code></td><td>Apply the published payload and
-    review any <code>.agentic-new</code> candidates. Use
-    <code>agentic-flow upgrade --merged &lt;path&gt;</code> after resolving a candidate.</td></tr>
+    review any <code>.agentic-new</code> candidates in a terminal. Use
+    <code>agentic-flow upgrade --merged &lt;path&gt;</code> after merging a candidate by hand.</td></tr>
     <tr><td><code>agentic-flow uninstall --json</code></td><td>Preview which harness files
     are eligible for removal, what needs manual review and which preflight checks block removal.</td></tr>
   </tbody>

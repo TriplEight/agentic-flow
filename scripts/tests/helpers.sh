@@ -59,7 +59,7 @@ process = subprocess.Popen(args[:separator], stdin=slave, stdout=slave, stderr=s
 os.close(slave)
 output = bytearray()
 offset = 0
-deadline = time.monotonic() + 30
+deadline = time.monotonic() + min(120, int(os.environ.get("PTY_ANSWER_TIMEOUT", "30")))
 try:
     while time.monotonic() < deadline and len(output) < 1024 * 1024:
         readable, _, _ = select.select([master], [], [], 0.1)

@@ -133,6 +133,18 @@ permission:
     "rtk proxy ./scripts/agentic-flow uninstall *": deny
     "rtk proxy agentic-flow uninstall": deny
     "rtk proxy agentic-flow uninstall *": deny
+    "scripts/agentic-flow setup": deny
+    "scripts/agentic-flow setup *": deny
+    "./scripts/agentic-flow setup": deny
+    "./scripts/agentic-flow setup *": deny
+    "agentic-flow setup": deny
+    "agentic-flow setup *": deny
+    "rtk proxy scripts/agentic-flow setup": deny
+    "rtk proxy scripts/agentic-flow setup *": deny
+    "rtk proxy ./scripts/agentic-flow setup": deny
+    "rtk proxy ./scripts/agentic-flow setup *": deny
+    "rtk proxy agentic-flow setup": deny
+    "rtk proxy agentic-flow setup *": deny
     "git-claude push": deny
     "git-claude push *": deny
     "git-claude add -A": deny

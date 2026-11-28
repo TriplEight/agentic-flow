@@ -752,6 +752,19 @@ for uninstall_path in scripts/agentic-flow ./scripts/agentic-flow agentic-flow; 
   done
 done
 must_block "$STEP_HOOK" 'bash -lc "/checkout/scripts/agentic-flow uninstall"'
+# Setup scenario 18: each denied prefix must be present in the canonical policy,
+# rendered for every runtime, and exercised by the station canary.
+for setup_path in scripts/agentic-flow ./scripts/agentic-flow agentic-flow; do
+  for setup_prefix in '' 'rtk proxy '; do
+    setup_form="${setup_prefix}${setup_path} setup"
+    if ! awk -F '\t' -v form="$setup_form" '$1==form && $2=="deny" {found=1} END {exit !found}' "$ROOT/config/command-policy.tsv" ||
+      ! grep -Fxq "$setup_form" "$ROOT/config/stations/command-policy-probes.txt"; then
+      fail "setup policy omitted $setup_form"
+    fi
+  done
+done
+AGENTIC_PROJECT_ROOT="$ROOT" "$ROOT/scripts/render-command-policy.sh" --check ||
+  fail 'setup policy is missing from the rendered native rules'
 PATH="$STEP_HOOK_GH:$PATH" must_block "$STEP_HOOK" 'gh issue close 1'
 PATH="$STEP_HOOK_GH:$PATH" must_block "$STEP_HOOK" 'gh issue reopen 1'
 PATH="$STEP_HOOK_GH:$PATH" STEP_HOOK_GH_FAIL=1 must_block "$STEP_HOOK" 'gh issue close 1'

@@ -1170,3 +1170,38 @@ fail	'upgrade did not write the config template'
 fail	'upgrade initialized config before taking the registry'
 fail	'upgrade reoffered an acknowledged candidate'
 fail	'walk prompted for a guard or changed it while activation was pending'
+assert_no_file	"$SETUP_PROBE_LOG"
+assert_no_file	"$target/.agentic-flow-roles"
+assert_no_file	.agentic-flow-roles
+fail	"setup policy omitted $setup_form"
+fail	'a non-GitHub origin blocked project roles'
+fail	'accepting defaults changed project settings'
+fail	'confirmed setup probe did not report its failure and replay command'
+fail	'init outside Git omitted the setup hint'
+fail	'interactive init did not complete setup after promoting the adoption'
+fail	'nested init omitted its setup hint'
+fail	'non-terminal init omitted the setup hint'
+fail	'non-terminal setup did not explain the scripted commands and exit 2'
+fail	'operator role write without an origin did not retain its diagnostic'
+fail	'project role replay failed without an origin'
+fail	'project setup failed with an operator override'
+fail	'roles hid a malformed GitHub origin'
+fail	'setup changed settings outside the CLI project'
+fail	'setup could not assign project stations without an origin'
+fail	'setup could not resolve its PATH symlink inside a separate Git project'
+fail	'setup did not default to the selected scope row'
+fail	'setup did not finish after correcting an invalid plan default'
+fail	'setup did not refuse a foreign or nested CLI before prompting'
+fail	'setup did not stage the project answer and show the effective operator override'
+fail	'setup did not use its own unstamped Git root for writes and replay'
+fail	'setup did not validate, write and stage the selected defaults'
+fail	'setup offered an absent CLI'
+fail	'setup offered operator scope without a GitHub origin'
+fail	'setup policy is missing from the rendered native rules'
+fail	'setup replay commands did not reproduce the same roles and config'
+fail	'setup without an origin did not stage project assignments'
+fail	'terminal init --yes omitted the setup hint'
+fail	'terminal init --yes opened setup'
+setup_refused	"$TMP/setup-project/scripts/agentic-flow"
+setup_refused	agentic-flow
+setup_refused	scripts/agentic-flow

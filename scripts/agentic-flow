@@ -16,6 +16,7 @@ usage:
   agentic-flow packet <issue> --station executor|reviewer [--json]
   agentic-flow verify-step <sha> [--doc <doc> --step <id>] [--red-base <sha>] [--force] [--json]
   agentic-flow brief <doc> <step-id> [--at <sha>] [--analysis]
+  agentic-flow setup
   agentic-flow roles [--json] | set <station> <cli> [options] | unset|manual <station> [--scope operator|project]
   agentic-flow config [list] [--json] | get <key> | explain <key> | pin
   agentic-flow config set <key> <value> [--scope project|operator]
@@ -76,14 +77,14 @@ check_project_owned_state() {
 find_root() {
   # Unlike doctor.sh, this walks from PWD so the CLI works when symlinked onto PATH.
   # The nearest stamp owns the subtree, preserving monorepo harness boundaries.
-  local dir
+  local dir stop=${1:-/}
   dir=$(pwd -P)
   while :; do
     if [ -f "$dir/.agentic-flow-version" ]; then
       printf '%s\n' "$dir"
       return 0
     fi
-    [ "$dir" = / ] && return 1
+    if [ "$dir" = "$stop" ] || [ "$dir" = / ]; then return 1; fi
     dir=$(dirname "$dir")
   done
 }
@@ -653,6 +654,13 @@ subcommand="${1:-}"
       # shellcheck disable=SC1091 # Installed alongside the CLI.
       . "$(dirname "$0")/lib/brief.sh"
       brief_cmd "$@" ;;
+    setup)
+      shift
+      setup_entry=$(perl -MCwd=abs_path -e 'print abs_path($ARGV[0]) // ""' "$0")
+      [ -n "$setup_entry" ] || die 'cannot resolve the setup command path'
+      # shellcheck disable=SC1091 # Installed alongside the resolved CLI.
+      . "$(dirname "$setup_entry")/lib/setup.sh"
+      setup_cmd "$setup_entry" "$@" ;;
     roles)
       shift
       # shellcheck disable=SC1091
@@ -662,7 +670,7 @@ subcommand="${1:-}"
       shift
       # shellcheck disable=SC1091
       . "$(dirname "$0")/lib/config.sh"
-      config_root=$(find_root) || config_root=$(git rev-parse --show-toplevel) || exit 2
+      config_root=$(roles_settings_root) || exit 2
       config_cmd "$config_root" "$@" ;;
     run)
       shift

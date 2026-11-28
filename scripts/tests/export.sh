@@ -350,7 +350,11 @@ DOCTOR_SESSION
     local agents=$'Merge candidate: AGENTS.md\r\n' ci=$'Merge candidate: templates/ci/ci.yml\r\n'
     local policy=$'Merge candidate: .agentic-flow-review-policy\r\n'
     local menu='[k]eep mine' claude_only='Claude-only mode'
+    local setup_scope='Station assignment scope' setup_hint='run scripts/agentic-flow setup in a terminal'
     local -a init_args
+
+    # Reserve time for the export, candidate walk, adoption report and setup in one PTY.
+    export AGENTIC_SELFTEST=1 PTY_ANSWER_TIMEOUT=90
 
     init_fixture() {
       target="$TMP/init-$1"
@@ -412,8 +416,13 @@ SH
     cp "$SOURCE_FIXTURE/templates/harness/Makefile" "$target/Makefile"
     "$SOURCE_FIXTURE/scripts/render-stack-profile.sh" node "$target/Makefile"
     cp "$target/Makefile" "$TMP/init-kept-makefile"
-    init_terminal -- "$claude_only" n "$claude" k "$makefile" k
+    init_terminal -- "$claude_only" n "$claude" k "$makefile" k "$setup_scope" '' \
+      'executor CLI (' manual 'reviewer CLI (' manual 'review.max_bounces —' '' \
+      'review.block_at —' '' 'andon.station-infrastructure —' '' 'Run the station probes now?' n
     init_promoted
+    grep -Fq 'Equivalent commands (run from' "$log" &&
+      git -C "$target" show :.agentic-flow-roles | grep -Fq $'reviewer\tmanual\t' ||
+      fail 'interactive init did not complete setup after promoting the adoption'
     grep -Fxq '# Local guidance' "$target/CLAUDE.md" &&
       cmp -s "$target/Makefile" "$TMP/init-kept-makefile" || fail 'init keep changed existing contracts'
     (
@@ -436,11 +445,11 @@ SH
       printf '# Local %s\n' "$path" > "$target/$path"
     done
     printf 'owner=other-owner\n' > "$target/.agentic-flow-review-policy"
-    init_terminal -- "$policy" d "$agents" d "$claude" d "$makefile" d "$ci" d
+    init_terminal -- "$policy" d "$agents" d "$claude" d "$makefile" d "$ci" d "$setup_scope" $'\004'
     init_pending
     assert_file "$target/.agentic-flow-stack-candidate"
     printf '# Stale candidate\n' >> "$target/CLAUDE.md.agentic-new"
-    init_terminal -- "$policy" t "$agents" t "$claude" t "$makefile" t "$ci" t
+    init_terminal -- "$policy" t "$agents" t "$claude" t "$makefile" t "$ci" t "$setup_scope" $'\004'
     init_promoted
     if grep -Eq "$TOKEN_RE|Stale candidate" "$target/CLAUDE.md" "$target/AGENTS.md" "$log"; then
       fail 'init showed or took a stale or unrendered guidance candidate'
@@ -469,10 +478,10 @@ SH
     init_fixture mixed
     printf '# Local guidance\n' > "$target/CLAUDE.md"
     printf '# Local recipes\n' > "$target/Makefile"
-    init_terminal -- "$claude_only" n "$claude" k "$makefile" d
+    init_terminal -- "$claude_only" n "$claude" k "$makefile" d "$setup_scope" $'\004'
     init_pending
     accepted=$(grep -E '^accepted=.+  CLAUDE.md$' "$target/.agentic-flow-upstream")
-    init_terminal -- "$claude_only" n "$makefile" t
+    init_terminal -- "$claude_only" n "$makefile" t "$setup_scope" $'\004'
     init_promoted
     grep -Fxq "$accepted" "$target/.agentic-flow-upstream" || fail 'rerun lost the earlier keep'
     if grep -Eq 'Merge candidate: CLAUDE.md' "$log" ||
@@ -494,6 +503,7 @@ SH
     rm "$target/CLAUDE.md.agentic-new" "$target/AGENTS.md.agentic-new"
     init_yes
     init_promoted
+    grep -Fq "$setup_hint" "$log" || fail 'non-terminal init omitted the setup hint'
     grep -Fxq '# Merged guidance' "$target/CLAUDE.md" &&
       grep -Fxq '# Local agents' "$target/AGENTS.md" \
       || fail 'init changed files whose candidates were deleted by hand'
@@ -513,18 +523,20 @@ SH
     init_terminal --yes --
     init_pending
     if grep -Fq "$menu" "$log"; then fail 'terminal init --yes opened the walk'; fi
+    if grep -Fq "$setup_scope" "$log"; then fail 'terminal init --yes opened setup'; fi
+    grep -Fq "$setup_hint" "$log" || fail 'terminal init --yes omitted the setup hint'
     cp -p "$target/scripts/doctor.sh.agentic-new" "$target/scripts/doctor.sh"
     init_yes
     init_pending
     assert_file "$target/scripts/doctor.sh.agentic-new"
-    init_terminal -- "$claude_only" n 'Merge candidate: scripts/doctor.sh' k
+    init_terminal -- "$claude_only" n 'Merge candidate: scripts/doctor.sh' k "$setup_scope" $'\004'
     init_promoted
 
     init_fixture guard-files
     mkdir -p "$target/.claude" "$target/.codex"
     printf '{}\n' > "$target/.claude/settings.json"
     printf '{}\n' > "$target/.codex/hooks.json"
-    init_terminal -- "$claude_only" n
+    init_terminal -- "$claude_only" n "$setup_scope" $'\004'
     init_pending
     for path in .claude/settings.json .codex/hooks.json; do
       grep -Fq "merge by hand: $path" "$log" || fail "init did not require a hand merge of $path"
@@ -533,8 +545,24 @@ SH
       rm "$target/$path.agentic-new"
     done
     if grep -Fq "$menu" "$log"; then fail 'init prompted for a hand-only guard registration'; fi
-    init_terminal -- "$claude_only" n
+    init_terminal -- "$claude_only" n "$setup_scope" $'\004'
     init_promoted
+
+    target="$TMP/init-outside-git"
+    init_args=("$SOURCE_FIXTURE/scripts/init.sh" "$target" --owner-login wabkebab --name walk-proj --stack node)
+    init_terminal -- "$claude_only" n 'Initialize git repo' n
+    grep -Fq "After git init and adding a GitHub origin, $setup_hint" "$log" ||
+      fail 'init outside Git omitted the setup hint'
+    assert_no_file "$target/.agentic-flow-roles"
+
+    init_fixture nested-parent
+    target="$target/child"
+    init_args=("$SOURCE_FIXTURE/scripts/init.sh" "$target" --owner-login wabkebab --name walk-proj --stack node)
+    mkdir "$target"
+    init_terminal -- "$claude_only" n
+    grep -Fq 'setup supports only a Git top-level adoption; use roles set and config set' "$log" ||
+      fail 'nested init omitted its setup hint'
+    assert_no_file "$target/.agentic-flow-roles"
   )
   init_walk_scenarios
 

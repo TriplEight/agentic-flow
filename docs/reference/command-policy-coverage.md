@@ -62,9 +62,9 @@ Run `scripts/agentic-flow doctor --stations` for station rules or add
 `--interactive` for the interactive rule sources. The report lists each
 canary without observed CLI refusal. The canary set is in
 [command-policy-probes.txt](../../config/stations/command-policy-probes.txt).
-The installed Codex checker matched all 69 canary argv forms. The station
-and interactive launches remain unprobed on this host. The checker also
-matched and denied the six uninstall forms added for issue #233.
+The installed Codex checker matched the original 69 canary argv forms and
+denied the six uninstall and six setup forms. The station and interactive
+launches remain unprobed on this host.
 
 ## Push and merge
 
@@ -181,6 +181,17 @@ matched and denied the six uninstall forms added for issue #233.
 | `rtk proxy ./scripts/agentic-flow uninstall` | [749–753](../../scripts/tests/hooks.sh#L749) | P | P | M | M | P | P |
 | `rtk proxy agentic-flow uninstall` | [749–753](../../scripts/tests/hooks.sh#L749) | P | P | M | M | P | P |
 | `bash -lc "/checkout/scripts/agentic-flow uninstall"` | [754](../../scripts/tests/hooks.sh#L754) | P | P | M | M | P | P |
+
+## Setup
+
+| Command form | Policy test lines | Claude interactive | Claude station | Codex interactive | Codex station | OpenCode interactive | OpenCode station |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `scripts/agentic-flow setup` | [755–766](../../scripts/tests/hooks.sh#L755) | P | P | M | M | P | P |
+| `./scripts/agentic-flow setup` | [755–766](../../scripts/tests/hooks.sh#L755) | P | P | M | M | P | P |
+| `agentic-flow setup` | [755–766](../../scripts/tests/hooks.sh#L755) | P | P | M | M | P | P |
+| `rtk proxy scripts/agentic-flow setup` | [755–766](../../scripts/tests/hooks.sh#L755) | P | P | M | M | P | P |
+| `rtk proxy ./scripts/agentic-flow setup` | [755–766](../../scripts/tests/hooks.sh#L755) | P | P | M | M | P | P |
+| `rtk proxy agentic-flow setup` | [755–766](../../scripts/tests/hooks.sh#L755) | P | P | M | M | P | P |
 
 ## Commit and staged content
 

@@ -28,32 +28,54 @@ roles_validate() { # root file; absent override files are empty layers
   done < "$file"
 }
 
-roles_repository_slug() { # root; never consult an arbitrary URL as a path
-  local url owner repo
-  url=$(git -C "$1" remote get-url origin 2>/dev/null) || { roles_error 'origin remote is required for the operator layer'; return 2; }
+roles_repository_slug() { # root [optional]; optional returns 1 for an absent operator layer
+  local url rc optional=${2:-} LC_ALL=C
+  url=$(git -C "$1" remote get-url origin 2>/dev/null) || {
+    rc=$?
+    if [ "$rc" -ne 2 ]; then roles_error 'could not read the origin remote'; return 2; fi
+    [ "$optional" != optional ] || return 1
+    roles_error 'origin remote is required for the operator layer'; return 2
+  }
   url=${url%.git}
-  case "$url" in https://github.com/*) url=${url#https://github.com/} ;; git@github.com:*) url=${url#git@github.com:} ;;
-    *) roles_error 'origin must name a github.com owner/repository'; return 2 ;; esac
-  owner=${url%%/*}; repo=${url#*/}
-  printf '%s\n' "$owner/$repo" | LC_ALL=C grep -Eq '^[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+$' \
+  case "$url" in
+    https://github.com|https://github.com/*) url=${url#https://github.com}; url=${url#/} ;;
+    ssh://git@github.com|ssh://git@github.com/*) url=${url#ssh://git@github.com}; url=${url#/} ;;
+    git@github.com:*) url=${url#git@github.com:} ;;
+    *) [ "$optional" != optional ] || return 1
+       roles_error 'origin must name a github.com owner/repository'; return 2 ;;
+  esac
+  [[ "$url" =~ ^[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+$ ]] \
     || { roles_error 'invalid origin owner/repository'; return 2; }
-  case "$repo" in .|..) roles_error 'invalid origin repository'; return 2 ;; esac
-  printf '%s/%s\n' "$owner" "$repo"
+  case "${url#*/}" in .|..) roles_error 'invalid origin repository'; return 2 ;; esac
+  printf '%s\n' "$url"
 }
 
-roles_operator_path() { # root
-  local slug
-  slug=$(roles_repository_slug "$1") || return 2
-  printf '%s/agentic-flow/roles/%s.tsv\n' "${XDG_CONFIG_HOME:-$HOME/.config}" "$slug"
+roles_operator_path() { # root [optional]
+  local slug base=${XDG_CONFIG_HOME:-}
+  slug=$(roles_repository_slug "$@") || return $?
+  if [ -z "$base" ] && [ -n "${HOME:-}" ]; then base="$HOME/.config"; fi
+  [ -n "$base" ] || { roles_error 'operator scope requires a config home'; return 2; }
+  printf '%s/agentic-flow/roles/%s.tsv\n' "$base" "$slug"
 }
 
 roles_load() { # root [include-operator=true]; JSON in ROLES_JSON
-  local root=$1 operator=${2:-true} file layer rows
+  local root=$1 operator=${2:-true} file layer rows rc
   [ -f "$root/config/roles.tsv" ] || { roles_error 'missing config/roles.tsv'; return 2; }
   ROLES_JSON='[]'
   for layer in harness project operator; do
     case "$layer" in harness) file="$root/config/roles.tsv" ;; project) file="$root/.agentic-flow-roles" ;;
-      operator) [ "$operator" = true ] || continue; file=$(roles_operator_path "$root") || return 2 ;; esac
+      operator)
+        [ "$operator" = true ] || continue
+        if file=$(roles_operator_path "$root" optional); then
+          if { [ -e "$file" ] || [ -L "$file" ]; } && [ ! -f "$file" ]; then
+            roles_error "$file: expected a regular file"; return 2
+          fi
+        else
+          rc=$?
+          [ "$rc" -eq 1 ] && continue
+          return 2
+        fi ;;
+    esac
     roles_validate "$root" "$file" || return 2
     [ -f "$file" ] || continue
     rows=$(jq -Rn --arg layer "$layer" '[inputs | select(length>0 and (startswith("#")|not)) | split("\t") |
@@ -87,9 +109,24 @@ roles_risk_accepted() { # root anchor; status must belong to this entry
     END {exit !found}' "$1/docs/accepted_risks.md"
 }
 
+roles_settings_root() { # Keep an enclosing checkout's stamp out of an unstamped Git project.
+  local git_root
+  git_root=$(git rev-parse --show-toplevel 2>/dev/null) || git_root=
+  find_root "$git_root" || { [ -n "$git_root" ] && printf '%s\n' "$git_root"; }
+}
+
+roles_default_profile() {
+  case "$1" in
+    claude) printf '%s\n' config/stations/claude.settings.json ;;
+    codex) printf '%s\n' config/stations/codex.config.toml ;;
+    opencode|manual) printf '%s\n' config/stations/opencode.json ;;
+    *) roles_error "unknown CLI $1" ;;
+  esac
+}
+
 roles_cmd() {
   local root action=${1:-show} scope=operator station='' cli='' key value row file temp model effort turns budget seconds profile
-  root=$(find_root) || root=$(git rev-parse --show-toplevel) || { roles_error 'not inside an agentic-flow project'; return 2; }
+  root=$(roles_settings_root) || { roles_error 'not inside an agentic-flow project'; return 2; }
   roles_load "$root" || return 2
   case "$action" in show|--json)
     [ "$#" -le 1 ] || { roles_error 'unexpected roles arguments'; return 2; }
@@ -108,8 +145,7 @@ roles_cmd() {
     value=$1; shift
     if [ "$value" != "$cli" ]; then
       model=-; effort=-
-      case "$value" in claude) profile=config/stations/claude.settings.json ;; codex) profile=config/stations/codex.config.toml ;;
-        opencode|manual) profile=config/stations/opencode.json ;; *) roles_error "unknown CLI $value"; return 2 ;; esac
+      profile=$(roles_default_profile "$value") || return 2
     fi
     cli=$value
   elif [ "$action" = manual ]; then cli=manual; fi

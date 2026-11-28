@@ -4,6 +4,163 @@
 AGENTIC_FLOW_CLI="$ROOT/scripts/agentic-flow"
 assert_file "$AGENTIC_FLOW_CLI"
 
+# Setup stays inside the CLI's own Git root, and all changes are replayable.
+# shellcheck disable=SC2015 # Each conjunction is a single test assertion.
+setup_scenarios() (
+  local bin log="$TMP/setup.log" scope='Station assignment scope' executor='executor CLI (' reviewer='reviewer CLI ('
+  local bounces='review.max_bounces —' block_at='review.block_at —' andon='andon.station-infrastructure —'
+  local extra='fixture.plan_default —' probe='Run the station probes now?' status before cli phase
+  local -a replay
+  export XDG_CONFIG_HOME="$TMP/setup-operator" SETUP_PROBE_LOG="$TMP/setup-probe.log"
+  bin=$(path_without_tools "$TMP/setup-bin")
+  for cli in claude codex; do
+    cat > "$bin/$cli" <<'SH'
+#!/usr/bin/env bash
+printf '%s %s\n' "${0##*/}" "$*" >> "$SETUP_PROBE_LOG"
+exit 7
+SH
+    chmod +x "$bin/$cli"
+  done
+
+  setup_fixture() {
+    mkdir -p "$1/scripts/lib" "$1/config/stations"
+    git -C "$1" init -q
+    ln "$AGENTIC_FLOW_CLI" "$1/scripts/agentic-flow"
+    ln "$ROOT"/scripts/lib/{roles.sh,setup.sh,config.sh,config-data.pl,probe.sh,launch.sh,ledger.sh,command-policy.sh} "$1/scripts/lib/"
+    ln "$ROOT/config/roles.tsv" "$1/config/"
+    ln "$ROOT"/config/stations/{claude.settings.json,codex.config.toml,opencode.json} "$1/config/stations/"
+    cat "$ROOT/config/config-keys.tsv" > "$1/config/config-keys.tsv"
+    printf 'fixture.plan_default\tplan\tint:1-3\t1\tfixture default\n' >> "$1/config/config-keys.tsv"
+    (cd "$1" && scripts/agentic-flow config init --missing)
+  }
+
+  setup_terminal() {
+    pty_answers env "PATH=$bin" scripts/agentic-flow setup -- "$@" > "$log" 2>&1
+  }
+
+  setup_fixture "$TMP/setup-project"
+  setup_fixture "$TMP/setup-replay"
+  cd "$TMP/setup-project"
+  git remote add origin https://github.com/fixture/setup.git
+  status=0
+  scripts/agentic-flow setup </dev/null > "$log" 2>&1 || status=$?
+  [ "$status" -eq 2 ] && grep -Fq 'scripts/agentic-flow roles set' "$log" &&
+    grep -Fq 'scripts/agentic-flow config set' "$log" && grep -Fq 'scripts/agentic-flow doctor --stations' "$log" ||
+    fail 'non-terminal setup did not explain the scripted commands and exit 2'
+  assert_no_file .agentic-flow-roles
+
+  setup_terminal "$scope" p "$executor" codex "$reviewer" claude \
+    "$bounces" 9 "$bounces" 3 "$block_at" '' "$andon" '' "$extra" 2 "$probe" n ||
+    { cat "$log" >&2; fail 'setup did not finish after correcting an invalid plan default'; }
+  grep -Fq '[p]roject / [o]perator' "$log" && grep -Fq 'invalid value for review.max_bounces' "$log" &&
+    grep -Fxq 'review.max_bounces=3' .agentic-flow/config &&
+    grep -Fxq 'fixture.plan_default=2' .agentic-flow/config &&
+    git diff --cached --name-only | grep -Fxq .agentic-flow-roles ||
+    fail 'setup did not validate, write and stage the selected defaults'
+  if grep -E 'CLI \([^)]*opencode' "$log"; then fail 'setup offered an absent CLI'; fi
+  assert_no_file "$SETUP_PROBE_LOG"
+  (
+    cd "$TMP/setup-replay"
+    while IFS=' ' read -r -a replay; do "${replay[@]}"; done \
+      < <(tr -d '\r' < "$log" | sed -n '/^scripts\/agentic-flow /p')
+    cmp -s .agentic-flow-roles "$TMP/setup-project/.agentic-flow-roles" &&
+      cmp -s .agentic-flow/config "$TMP/setup-project/.agentic-flow/config"
+  ) || fail 'setup replay commands did not reproduce the same roles and config'
+
+  scripts/agentic-flow roles set reviewer claude --scope operator
+  setup_terminal "$scope" p "$executor" '' "$reviewer" codex "$bounces" '' "$block_at" '' "$andon" '' "$extra" '' "$probe" n ||
+    { cat "$log" >&2; fail 'project setup failed with an operator override'; }
+  git show :.agentic-flow-roles | grep -Fq $'reviewer\tcodex\t' &&
+    scripts/agentic-flow roles --json | jq -e 'any(.[]; .station=="reviewer" and .cli=="claude" and .layer=="operator")' >/dev/null &&
+    grep -Fq 'operator override: reviewer uses claude; remove it with scripts/agentic-flow roles unset reviewer --scope operator' "$log" &&
+    grep -Fq 'Effective stations: executor codex, reviewer claude' "$log" ||
+    fail 'setup did not stage the project answer and show the effective operator override'
+
+  before=$(cksum .agentic-flow-roles .agentic-flow/config)
+  setup_terminal "$scope" p "$executor" '' 'reviewer CLI (manual|claude|codex) [codex]' '' \
+    "$bounces" '' "$block_at" '' "$andon" '' "$extra" '' "$probe" n ||
+    { cat "$log" >&2; fail 'setup did not default to the selected scope row'; }
+  [ "$before" = "$(cksum .agentic-flow-roles .agentic-flow/config)" ] ||
+    fail 'accepting defaults changed project settings'
+
+  status=0
+  setup_terminal "$scope" o "$executor" claude "$reviewer" '' "$bounces" '' "$block_at" '' "$andon" '' "$extra" '' "$probe" Y ||
+    status=$?
+  [ "$status" -eq 1 ] && grep -Fxq 'claude --version' "$SETUP_PROBE_LOG" &&
+    grep -Fq 'reviewer (claude, station): launcher fingerprint failed' "$log" &&
+    tr -d '\r' < "$log" | grep -Fxq 'scripts/agentic-flow doctor --stations' &&
+    grep -Fq $'executor\tclaude\t' "$XDG_CONFIG_HOME/agentic-flow/roles/fixture/setup.tsv" &&
+    [ "$before" = "$(cksum .agentic-flow-roles .agentic-flow/config)" ] ||
+    { cat "$log" >&2; fail 'confirmed setup probe did not report its failure and replay command'; }
+  rm "$SETUP_PROBE_LOG"
+
+  setup_fixture "$TMP/setup-local"
+  cd "$TMP/setup-local"
+  setup_terminal "$scope" o "$scope" '' "$executor" claude "$reviewer" manual \
+    "$bounces" '' "$block_at" '' "$andon" '' "$extra" '' "$probe" n ||
+    { cat "$log" >&2; fail 'setup could not assign project stations without an origin'; }
+  if grep -Fq '[o]perator' "$log"; then fail 'setup offered operator scope without a GitHub origin'; fi
+  git diff --cached --name-only | grep -Fxq .agentic-flow-roles ||
+    fail 'setup without an origin did not stage project assignments'
+  scripts/agentic-flow roles set reviewer manual --scope project ||
+    fail 'project role replay failed without an origin'
+  status=0
+  scripts/agentic-flow roles set reviewer manual --scope operator > "$log" 2>&1 || status=$?
+  [ "$status" -eq 2 ] && grep -Fq 'origin remote is required for the operator layer' "$log" ||
+    fail 'operator role write without an origin did not retain its diagnostic'
+  git remote add origin https://git.example.invalid/fixture/setup.git
+  scripts/agentic-flow roles --json >/dev/null || fail 'a non-GitHub origin blocked project roles'
+  git remote set-url origin https://github.com/fixture
+  status=0
+  scripts/agentic-flow roles --json > "$log" 2>&1 || status=$?
+  [ "$status" -eq 2 ] && grep -Fq 'invalid origin owner/repository' "$log" ||
+    fail 'roles hid a malformed GitHub origin'
+
+  setup_refused() {
+    status=0
+    pty_answers env "PATH=$bin" "$1" setup -- > "$log" 2>&1 || status=$?
+    [ "$status" -eq 2 ] && grep -Fq 'Git top-level project that owns this CLI' "$log" ||
+      fail 'setup did not refuse a foreign or nested CLI before prompting'
+  }
+
+  cd "$TMP/setup-project"
+  printf 'installed-parent\n' > .agentic-flow-version
+  mkdir -p child/scripts/lib
+  ln scripts/agentic-flow child/scripts/agentic-flow
+  ln scripts/lib/{setup,roles,config}.sh child/scripts/lib/
+  before=$(cksum .agentic-flow-roles .agentic-flow/config "$TMP/setup-replay"/.agentic-flow-roles "$TMP/setup-replay"/.agentic-flow/config)
+  cd child
+  for phase in candidate-version version; do
+    printf 'child\n' > ".agentic-flow-$phase"
+    setup_refused scripts/agentic-flow
+  done
+  cd "$TMP/setup-replay"
+  ln -s "$TMP/setup-project/scripts/agentic-flow" "$bin/agentic-flow"
+  setup_refused "$TMP/setup-project/scripts/agentic-flow"
+  setup_refused agentic-flow
+  cd "$TMP/setup-project"
+
+  # A separate unstamped Git project underneath the parent owns its own setup.
+  local independent
+  independent="$(pwd -P)/independent"
+  setup_fixture "$independent"
+  ln -s "$independent/scripts/agentic-flow" "$bin/local-agentic-flow"
+  mkdir "$independent/subdir"
+  (
+    cd "$independent/subdir"
+    pty_answers env "PATH=$bin" local-agentic-flow setup -- "$scope" '' "$executor" claude "$reviewer" manual \
+      "$bounces" 4 "$block_at" '' "$andon" '' "$extra" '' "$probe" n > "$log" 2>&1
+  ) || { cat "$log" >&2; fail 'setup could not resolve its PATH symlink inside a separate Git project'; }
+  grep -Fq "Equivalent commands (run from $independent)" "$log" &&
+    grep -Fxq 'review.max_bounces=4' "$independent/.agentic-flow/config" &&
+    git -C "$independent" diff --cached --name-only | grep -Fxq .agentic-flow-roles ||
+    fail 'setup did not use its own unstamped Git root for writes and replay'
+
+  [ "$before" = "$(cksum .agentic-flow-roles .agentic-flow/config "$TMP/setup-replay"/.agentic-flow-roles "$TMP/setup-replay"/.agentic-flow/config)" ] ||
+    fail 'setup changed settings outside the CLI project'
+  assert_no_file "$SETUP_PROBE_LOG"
+)
+
 # shellcheck disable=SC2015 # Each conjunction is a single test assertion.
 upgrade_walk_scenarios() (
   local source="$UPGRADE_SOURCE" log="$TMP/upgrade-walk.log" path offer before old_version
@@ -668,6 +825,7 @@ if should_run_scenario uninstall uninstall; then
 fi
 assert_scenarios_ran
 [ "$SCENARIO_SET" = 0 ] || return 0
+setup_scenarios
 
 # The red-first overlay contains only this group and helpers. Guard the owning
 # groups' holdout wiring as well, so a pristine-only suite cannot pass scenario 8.

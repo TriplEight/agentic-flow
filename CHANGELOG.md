@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.22.0
+
+- Interactive upgrades offer keep, take, edit, or defer for merge candidates and
+  add missing config keys. `upgrade --yes` leaves candidates for a hand merge.
+- Interactive adoption offers the same choices and finishes the version stamp
+  when merges are resolved. If an earlier adoption stalled, merge and delete its
+  candidates, then rerun `init.sh` with the same options.
+- `agentic-flow setup` chooses station assignments and defaults for new plans,
+  offers station probes, and prints replay commands. Interactive init runs it at
+  the target's Git top level.
+
+After the first upgrade from 0.21, rerun `scripts/agentic-flow upgrade` in a
+terminal to get the walk. If you edited `scripts/agentic-flow` and it has a merge
+candidate, merge it and run `scripts/agentic-flow upgrade --merged scripts/agentic-flow`
+before rerunning. [Upgrade instructions](ADOPTION.md#upgrading)
+
 ## 0.21.0
 
 - `agentic-flow uninstall` previews tracked, unchanged harness files and stages their
