@@ -5,7 +5,8 @@
 #   scripts/init.sh <target-dir> --name <kebab> [--stack <profile>]
 #                   [--owner-login <login>] [--claude-only] [--git-init] [--yes] [--dry-run]
 #
-# Every promptable choice has a matching flag. Non-TTY runs never prompt.
+# Without --yes, a terminal run offers to resolve merge candidates.
+# Non-terminal runs leave the candidates for a hand merge.
 set -euo pipefail
 
 SRC=$(cd "$(dirname "$0")/.." && pwd -P)
@@ -24,7 +25,7 @@ TOKEN="$(printf '{%sPROJECT_NAME}%s' '{' '}')"
 TOKEN_RE="$(printf '{%s[A-Z][A-Z0-9_]*}%s' '{' '}')"
 
 usage() {
-  sed -n '2,7p' "$0" >&2
+  sed -n '2,9p' "$0" >&2
 }
 
 die() {
@@ -197,8 +198,10 @@ fi
 # that no tool reads, skills no runtime scans. AGENTS.md is deliberately not in this set —
 # it is `core` scope and ships with its OPT-OUT banner so CLAUDE.md's link still resolves.
 EXCLUDE_SCOPE_ARGS=()
+EXCLUDED_SCOPES=""
 if [ "$CLAUDE_ONLY" = true ]; then
   EXCLUDE_SCOPE_ARGS=( --exclude-scope=codex --exclude-scope=opencode )
+  EXCLUDED_SCOPES="codex opencode"
 fi
 
 if [ "$DRY" = true ]; then
@@ -244,27 +247,20 @@ if target_in_git_repo "$TARGET_ABS"; then
   git_guard_enable "$TARGET_ABS" || echo 'warning: could not configure the Git pre-commit hook' >&2
 fi
 
-owner_token=$(printf '{%sOWNER_LOGIN}%s' '{' '}')
-for policy in "$TARGET_ABS/.agentic-flow-review-policy" "$TARGET_ABS/.agentic-flow-review-policy.agentic-new"; do
-  [ -f "$policy" ] || continue
-  sed "s/$owner_token/$OWNER_LOGIN/g; /^owner=/d" "$policy" > "$policy.tmp.$$"
-  printf 'owner=%s\n' "$OWNER_LOGIN" >> "$policy.tmp.$$"
-  mv "$policy.tmp.$$" "$policy"
-done
-
-fill_project_name() {
-  local file="$1" tmp
-  [ -f "$file" ] || return 0
-  tmp="$file.tmp.$$"
-  sed "s/$TOKEN/$PROJECT_NAME/g" "$file" > "$tmp"
-  mv "$tmp" "$file"
+render_review_policy() {
+  local owner_token
+  owner_token=$(printf '{%sOWNER_LOGIN}%s' '{' '}')
+  sed "s/$owner_token/$OWNER_LOGIN/g; /^owner=/d" "$1" > "$2" &&
+    printf 'owner=%s\n' "$OWNER_LOGIN" >> "$2"
 }
 
-apply_claude_only() {
-  local file="$1" tmp opt
-  [ -f "$file" ] || return 0
+render_guidance() {
+  local input="$1" output="$2" opt
+  if [ "$CLAUDE_ONLY" = false ]; then
+    sed "s/$TOKEN/$PROJECT_NAME/g" "$input" > "$output"
+    return
+  fi
   opt="This project opts out of the default two-agent split: Claude both plans/reviews and executes; keep the document lifecycle and review discipline, drop agent:codex labels and git-codex."
-  tmp="$file.tmp.$$"
   awk -v opt="$opt" '
     in_block == 0 && /<!-- OPT-OUT:/ { print opt; in_block=1; next }
     in_block == 1 {
@@ -272,42 +268,63 @@ apply_claude_only() {
       next
     }
     { print }
-  ' "$file" > "$tmp"
-  mv "$tmp" "$file"
+  ' "$input" | sed "s/$TOKEN/$PROJECT_NAME/g" > "$output"
 }
 
+render_makefile() {
+  cp -- "$1" "$2" && "$SRC/scripts/render-stack-profile.sh" "$STACK" "$2"
+}
+
+render_ci() {
+  cp -- "$1" "$2" && "$SRC/scripts/render-stack-profile.sh" "$STACK" --ci "$2"
+}
+
+render_in_place() {
+  local renderer="$1" file="$2" tmp="$2.tmp.$$"
+  [ -f "$file" ] || return 0
+  if "$renderer" "$file" "$tmp"; then
+    mv -- "$tmp" "$file"
+  else
+    rm -f -- "$tmp"
+    return 1
+  fi
+}
+
+payload_walk_render() {
+  case "$1" in
+    .agentic-flow-review-policy) render_review_policy "$2" "$3" ;;
+    CLAUDE.md|AGENTS.md)          render_guidance "$2" "$3" ;;
+    Makefile)                    render_makefile "$2" "$3" ;;
+    templates/ci/ci.yml)         render_ci "$2" "$3" ;;
+    *)                            cp -- "$2" "$3" ;;
+  esac
+}
+
+render_in_place render_review_policy "$TARGET_ABS/.agentic-flow-review-policy"
+render_in_place render_review_policy "$TARGET_ABS/.agentic-flow-review-policy.agentic-new"
+
 if [ "$preexisting_claude" = false ]; then
-  fill_project_name "$TARGET_ABS/CLAUDE.md"
+  render_in_place render_guidance "$TARGET_ABS/CLAUDE.md"
 fi
 if [ "$preexisting_agents" = false ]; then
-  fill_project_name "$TARGET_ABS/AGENTS.md"
+  render_in_place render_guidance "$TARGET_ABS/AGENTS.md"
 fi
-fill_project_name "$TARGET_ABS/CLAUDE.md.agentic-new"
-fill_project_name "$TARGET_ABS/AGENTS.md.agentic-new"
-if [ "$CLAUDE_ONLY" = true ]; then
-  if [ "$preexisting_claude" = false ]; then
-    apply_claude_only "$TARGET_ABS/CLAUDE.md"
-  fi
-  if [ "$preexisting_agents" = false ]; then
-    apply_claude_only "$TARGET_ABS/AGENTS.md"
-  fi
-  apply_claude_only "$TARGET_ABS/CLAUDE.md.agentic-new"
-  apply_claude_only "$TARGET_ABS/AGENTS.md.agentic-new"
-fi
+render_in_place render_guidance "$TARGET_ABS/CLAUDE.md.agentic-new"
+render_in_place render_guidance "$TARGET_ABS/AGENTS.md.agentic-new"
 
+stack_stamp="$TARGET_ABS/.agentic-flow-stack"
+stack_candidate="$TARGET_ABS/.agentic-flow-stack-candidate"
 if [ "$preexisting_makefile" = false ]; then
-  "$SRC/scripts/render-stack-profile.sh" "$STACK" "$TARGET_ABS/Makefile"
-  printf '%s\n' "$STACK" > "$TARGET_ABS/.agentic-flow-stack"
-else
-  printf '%s\n' "$STACK" > "$TARGET_ABS/.agentic-flow-stack-candidate"
+  render_in_place render_makefile "$TARGET_ABS/Makefile"
 fi
-"$SRC/scripts/render-stack-profile.sh" "$STACK" "$TARGET_ABS/Makefile.agentic-new" \
-  2>/dev/null || true
-if [ "$preexisting_ci_template" = false ]; then
-  "$SRC/scripts/render-stack-profile.sh" "$STACK" --ci "$TARGET_ABS/templates/ci/ci.yml"
+if [ "$preexisting_makefile" = true ] || [ -f "$stack_candidate" ]; then
+  printf '%s\n' "$STACK" > "$stack_candidate"
 else
-  "$SRC/scripts/render-stack-profile.sh" "$STACK" --ci "$TARGET_ABS/templates/ci/ci.yml.agentic-new" \
-    2>/dev/null || true
+  printf '%s\n' "$STACK" > "$stack_stamp"
+fi
+render_in_place render_makefile "$TARGET_ABS/Makefile.agentic-new" 2>/dev/null || true
+if [ "$preexisting_ci_template" = false ]; then
+  render_in_place render_ci "$TARGET_ABS/templates/ci/ci.yml"
 fi
 echo "Applied $STACK stack profile; verify its Make recipes match the project."
 
@@ -321,15 +338,36 @@ $f"
 done
 [ -z "$token_files" ] || die "unfilled template tokens remain:$token_files"
 
-# Initialization deliberately fills project names and renders a stack profile after export.
-# Refresh the successful installation record to describe those installed bytes.
-if [ ! -f "$TARGET_ABS/.agentic-flow-candidate-version" ]; then
+candidate_version="$TARGET_ABS/.agentic-flow-candidate-version"
+if [ ! -f "$candidate_version" ] || { [ "$YES" = false ] && [ -t 0 ]; }; then
   # shellcheck disable=SC1091 # The helper is sourced from this scaffold checkout.
   . "$SRC/scripts/lib/payload-apply.sh"
-  payload_resolve_installation "$TARGET_ABS" "$SRC/config/payload.tsv"
-  payload_load_manifest "$SRC/config/payload.tsv"
+  manifest="$SRC/config/payload.tsv"
+  payload_resolve_installation "$TARGET_ABS" "$manifest" "$EXCLUDED_SCOPES"
+  payload_load_manifest "$manifest"
   payload_expand_files "$SRC"
-  payload_write_installation "$TARGET_ABS" "$SRC/config/payload.tsv"
+
+  candidate=$(find "$TARGET_ABS" -type f -name '*.agentic-new*' -print -quit)
+  if [ -n "$candidate" ] && [ "$YES" = false ] && [ -t 0 ]; then
+    payload_walk_candidates "$TARGET_ABS" .claude/settings.json .codex/hooks.json
+    candidate=$(find "$TARGET_ABS" -type f -name '*.agentic-new*' -print -quit)
+  fi
+  if [ -z "$candidate" ]; then
+    # Record the rendered bytes before advancing a pending version.
+    payload_write_installation "$TARGET_ABS" "$manifest"
+    if [ -f "$candidate_version" ]; then
+      payload_stamp_version "$SRC" "$TARGET_ABS" 0
+    fi
+    if [ -f "$stack_candidate" ]; then
+      mv -- "$stack_candidate" "$stack_stamp"
+    fi
+  fi
+fi
+
+# The CI renderer removes its template markers. Keep them available to the walk,
+# and render the unsuffixed copy for a hand merge if it is still pending.
+if [ "$preexisting_ci_template" = true ]; then
+  render_in_place render_ci "$TARGET_ABS/templates/ci/ci.yml.agentic-new" 2>/dev/null || true
 fi
 
 echo

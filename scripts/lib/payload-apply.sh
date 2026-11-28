@@ -876,7 +876,7 @@ payload_apply_entry() { # <src> <dst> <mode>
   elif [ "$mode" = force ]; then
     [ "${PAYLOAD_DRY:-false}" = true ] || cp -p "$src" "$dst"
     PAYLOAD_RESULT_CLASSIFICATION=overwrite
-  elif [ "$PAYLOAD_UPSTREAM_MODE" = upgrade ] && [ "$upstream" = "$accepted" ]; then
+  elif [ -n "$accepted" ] && [ "$upstream" = "$accepted" ]; then
     PAYLOAD_RESULT_CLASSIFICATION=kept
   elif [ "$PAYLOAD_UPSTREAM_MODE" = upgrade ] && [ -n "$accepted" ] &&
     [ "$(payload_sha256 "$dst")" = "$accepted" ]; then

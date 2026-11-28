@@ -41,8 +41,16 @@ names the flag it fills, so an interactive run teaches the scriptable form.
 
 Existing projects are the normal case. The harness is intentionally non-destructive:
 existing files that differ are preserved and the incoming harness copy lands beside them as
-`<file>.agentic-new` (or a suffixed variant when that name is occupied). Merge those by
-hand, then run the verifier again.
+`<file>.agentic-new` (or a suffixed variant when that name is occupied). On a terminal,
+`init.sh` shows each eligible candidate and lets you keep your file, take the incoming
+file, edit yours, or defer. `--yes` and runs without a terminal leave the candidates for
+you to resolve by hand. Always merge `.claude/settings.json` and `.codex/hooks.json` by
+hand so you can preserve your existing hook registrations.
+
+If an adoption is stuck with `.agentic-flow-candidate-version`, merge the candidates
+into the active files, delete all candidate copies, then rerun `init.sh` with the same
+options. Deleting all candidates for a path accepts its offer even if you made no changes
+to the active file. The installed version is written once every candidate has been resolved.
 
 Watch for blanket ignore rules before committing the harness. A rule like `.claude/` can
 hide the exported hook configuration from git even though it exists on disk. Both
