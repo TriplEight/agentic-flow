@@ -1,7 +1,7 @@
 <!-- TRIAGE (first pass · 2026-11-28) -->
 > **Type:** Feature · **Status:** 🟦 Proposal
 > **Assurance:** Strict (changes how `upgrade` and `init.sh` write adopter files, the upstream record and the version stamps; adds a command-policy floor row; project baseline is Standard)
-> Phase 4 of [harness configurability](product-harness-configurability.md) (area D). `upgrade` and `init.sh` walk each merge candidate on a terminal (keep, take, edit or defer) and advance the version once none is left. `upgrade` adds new config keys. A new `agentic-flow setup` chooses station CLIs and plan defaults through `roles set` and `config set`. Draft 1, written against `0.21.0` (`2fee56b`). Next: owner review of the four decisions in *Open questions*.
+> Phase 4 of [harness configurability](product-harness-configurability.md) (area D). `upgrade` and `init.sh` walk each merge candidate on a terminal (keep, take, edit or defer) and advance the version once none is left. `upgrade` adds new config keys. A new `agentic-flow setup` chooses station CLIs and plan defaults through `roles set` and `config set`. Draft 1, written against `0.21.0` (`2fee56b`). Owner decisions recorded 2026-11-28: all four recommendations in *Open questions* accepted. Next: review, then owner approval.
 
 # Feature — Setup and upgrade wizards
 
@@ -200,7 +200,7 @@ re-ask at most 5 times, then the path is deferred.
 
 ## Open questions
 
-Owner decisions, each with a recommendation:
+None open. The owner accepted all four recommendations on 2026-11-28:
 
 1. **Drop the dotfile consolidation from area D.** `feature-config-surface.md` deferred
    moving four dotfiles into `.agentic-flow/config` to "the wizards". Each file has its
