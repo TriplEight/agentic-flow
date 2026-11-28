@@ -1,7 +1,7 @@
 <!-- TRIAGE (first pass · 2026-11-28) -->
 > **Type:** Feature · **Status:** 🟦 Proposal
 > **Assurance:** Strict (changes how `upgrade` and `init.sh` write adopter files, the upstream record and the version stamps; adds a command-policy floor row; project baseline is Standard)
-> Phase 4 of [harness configurability](product-harness-configurability.md) (area D). `upgrade` and `init.sh` walk each merge candidate on a terminal (keep, take, edit or defer) and advance the version once none is left. `upgrade` adds new config keys. A new `agentic-flow setup` chooses station CLIs and plan defaults through `roles set` and `config set`. Draft 2, written against `0.21.0` (`2fee56b`). Owner decisions recorded 2026-11-28: all four recommendations in *Open questions* accepted. Draft 2 answers the first review's six findings (see *Revision history*). Next: re-review, then owner approval.
+> Phase 4 of [harness configurability](product-harness-configurability.md) (area D). `upgrade` and `init.sh` walk each merge candidate on a terminal (keep, take, edit or defer) and advance the version once none is left. `upgrade` adds new config keys. A new `agentic-flow setup` chooses station CLIs and plan defaults through `roles set` and `config set`. Draft 3, written against `0.21.0` (`2fee56b`). Owner decisions recorded 2026-11-28: all four recommendations in *Open questions* accepted. Drafts 2 and 3 answer the first two reviews (see *Revision history*). Next: re-review, then owner approval.
 
 # Feature — Setup and upgrade wizards
 
@@ -130,11 +130,11 @@ validated commands.
 ## Interface (before the implementation)
 
 ```
-payload_walk_candidates <root>            # payload-apply.sh; caller has loaded the manifest
+payload_walk_candidates <root> [<hand-only path>...]   # payload-apply.sh; manifest loaded
   walks: sorted payload destinations with an offered= record and ≥1 candidate
   source candidate: the one whose sha256 equals the offer, else the only one
-  not walkable (listed "merge by hand: <path>"): no offer, or several candidates and none
-    matching the offer
+  not walkable (listed "merge by hand: <path>"): a hand-only path, no offer, or several
+    candidates and none matching the offer
   shown/taken: if the caller defined payload_walk_render <dest> <source> <out> and it
     returns 0 → <out> (a temp file, mode copied from the source); else <source>.
     A render failure lists the path as "merge by hand" and leaves it pending
@@ -145,12 +145,22 @@ payload_walk_candidates <root>            # payload-apply.sh; caller has loaded 
   d → next path; q or EOF → stop, rest pending
   prints: "resolved N, pending M"; returns 0 (pending is not an error)
 
-upgrade (terminal on stdin, no --yes):
-  confirm → apply → upstream write → walk → guard migration → pending recount → stamp
-upgrade --yes (any stdin): no prompts; apply as today, then config init --missing
+upgrade (terminal on stdin, no --yes, not bridged):
+  confirm → apply → upstream write → walk → config init --missing → guard migration
+    → pending recount → stamp
+  hand-only paths: .claude/settings.json and .codex/hooks.json, the registrations
+    upgrade already keeps from --force and migrate_guards rewrites only after
+    activation passes. The walk never changes them
+upgrade --yes (any stdin), or a bridged run (--confirmed, from a pre-0.20 CLI): no walk;
+  apply → upstream write → config init --missing → guard migration → as today
 upgrade without --yes and without a terminal: unchanged — dies before fetching or writing
-config init --missing runs after every apply, via the root's scripts/lib/config.sh;
-  a failure warns and does not fail the upgrade
+config init --missing: via the root's scripts/lib/config.sh, after candidate resolution,
+  so a registry taken in the walk is read; a failure warns and does not fail the upgrade
+
+export (export.sh, and init through it), when .agentic-flow-upstream exists:
+  a destination whose accepted= equals the incoming upstream hash is classified kept,
+  as in upgrade: no candidate, no new offer. So a path acknowledged in an earlier
+  init walk is not re-offered for the same upstream bytes
 
 init.sh (terminal, no --yes), after the token check:
   define payload_walk_render for the paths init renders (CLAUDE.md, AGENTS.md, Makefile,
@@ -162,9 +172,11 @@ init.sh (terminal, no --yes), after the token check:
     2. only if 1 succeeded: payload_stamp_version with 0 pending, which writes
        .agentic-flow-version and removes the candidate version
     3. mv .agentic-flow-stack-candidate → .agentic-flow-stack
-  then run scripts/agentic-flow setup in the target
-init.sh with --yes or no terminal: as today, then print
+  then, if the target is inside a Git work tree, run scripts/agentic-flow setup there
+init.sh with --yes, no terminal, or a target outside Git (git init declined): as today,
+  then print
   "Next: run scripts/agentic-flow setup in a terminal to choose stations and plan defaults."
+  (outside Git, prefixed with "After git init and adding a GitHub origin,")
 
 agentic-flow setup                         # no flags but --help; root = find_root || git toplevel
   no terminal → print the command forms below, exit 2
@@ -172,16 +184,16 @@ agentic-flow setup                         # no flags but --help; root = find_ro
     profile under config/stations/ exists and whose binary is on PATH, plus manual;
     default = current assignment
   scope: [p]roject (committed, default) | [o]perator (only when origin is a github.com repo)
-
-roles_load without a github.com origin: the operator layer is empty (as config's is);
-  roles set --scope operator still exits 2 with today's message
   plan keys: every plan-tier key in config/config-keys.tsv: summary, range, current value;
     empty keeps it; config set errors re-ask
   writes: roles set <station> <cli> --scope <scope> and config set <key> <value>,
     for changed answers only
   probe: "Run the station probes now? They launch each assigned CLI once. [Y/n]"
   prints: "Equivalent commands:" then one line per write and probe run
-  exit: 0; 1 if a probe failed; 2 usage / no terminal
+  exit: 0; 1 if a probe failed; 2 usage / no terminal / not a Git work tree
+
+roles_load without a github.com origin: the operator layer is empty (as config's is);
+  roles set --scope operator still exits 2 with today's message
 ```
 
 ## Threat model (one paragraph)
@@ -224,6 +236,8 @@ re-ask at most 5 times, then the path is deferred.
 - Labels and hooks in `setup`. `init.sh` already does both, and `doctor` reports them.
 - A re-exec bridge for the first upgrade (Option C).
 - Three-way merging. The record keeps only hashes.
+- Walking `.claude/settings.json` and `.codex/hooks.json`. They stay hand-merged, as
+  today, because they hold the live guards until migration replaces them.
 
 ## Open questions
 
@@ -254,6 +268,18 @@ None open. The owner accepted all four recommendations on 2026-11-28:
      `roles set` works without one (scenario 16).
   5. The release notes cover an edited `scripts/agentic-flow` (scenario 14).
   6. Scenario 1 keeps the non-terminal refusal of a bare `upgrade`.
+- **Draft 3 (2026-11-28)**, answering the second review:
+  1. The walk never touches `.claude/settings.json` or `.codex/hooks.json`. They are
+     listed for a hand merge, as today, so the live guards stay until `migrate_guards`
+     replaces them after activation passes (scenario 9).
+  2. Export applies upgrade's `kept` rule when an upstream record exists, so an
+     acknowledged path is not re-offered for the same upstream bytes (scenario 19).
+  3. Bridged pre-0.20 runs never walk, so the dropped `--yes` cannot open a menu
+     (scenario 20). This is subtraction instead of forwarding the flag.
+  4. Init runs `setup` only inside a Git work tree, and prints the hint otherwise
+     (scenario 17).
+  5. `config init --missing` runs after the walk and before guard migration, so a
+     registry taken in the walk is read (scenario 8).
 
 ---
 
@@ -289,16 +315,21 @@ into a helper that answers prompts in order.
    A later upgrade reports `same`.
 7. **Edit.** With `EDITOR` set to a script that appends a line, `e` shows the menu again
    with a diff that includes the line. Then `k` keeps the edited file.
-8. **Config keys.** An upgrade into a project whose config lacks a registry key appends
-   that key, commented, and leaves every existing line byte-identical. A project with no
-   config file gets the template. A failing config init only warns.
+8. **Config keys.**
+   - An upgrade into a project whose config lacks a registry key appends that key,
+     commented, and leaves every existing line byte-identical.
+   - A project with no config file gets the template.
+   - A failing config init only warns.
+   - When the release adds a key and the adopter's edited `config/config-keys.tsv` lands
+     as a candidate, taking it in the walk appends the new key in the same invocation.
 9. **Guards follow the walk.**
-   - On a terminal, guard migration first fails because the installed
-     `config/command-policy.tsv` differs from the release, which leaves a candidate.
-     Taking that candidate in the walk lets migration pass, and the version advances.
-   - Editing a pending `.claude/settings.json` so that its retired-hook check fails, then
-     keeping it, leaves the upgrade pending with `pending: command policy not active`.
-     The version is unchanged.
+   - The installed `config/command-policy.tsv` differs from the release and lands as a
+     candidate. Taking it in the walk lets the guard migration that follows pass, and the
+     version advances in the same invocation.
+   - A pending `.claude/settings.json` candidate is listed as `merge by hand`, never
+     prompted, and the live file is byte-identical after the walk. With policy activation
+     forced to fail, the upgrade stays pending, and the existing guard-preservation
+     assertions still pass: the old registrations block as before.
 10. **First adoption.** `init.sh` on a terminal into a repo with `CLAUDE.md` and a
     `Makefile`: `k` on both writes `.agentic-flow-version`, removes the candidate
     version, writes `.agentic-flow-stack` with the chosen profile and removes the stack
@@ -331,14 +362,26 @@ into a helper that answers prompts in order.
     offered. Choosing stations writes `.agentic-flow-roles` and stages it (checked with
     `git diff --cached --name-only`). The printed `roles set … --scope project` command
     exits 0 there too, and `--scope operator` exits 2.
-17. **Init calls setup.** `init.sh` on a terminal ends in `setup`'s first prompt.
+17. **Init calls setup.** `init.sh` on a terminal into a Git repo ends in `setup`'s
+    first prompt. Declining `git init` for a target outside Git skips setup, prints the
+    hint, and exits 0.
 18. **Policy.** `agentic-flow setup` is denied for agents in all three runtimes.
+19. **Mixed resume.** As scenario 10, but `k` on `CLAUDE.md` and `d` on `Makefile`. A
+    second `init.sh` creates no `CLAUDE.md` candidate. Its `accepted=` row is unchanged,
+    and it has no `offered=` row. Only `Makefile` is offered, and `t` promotes as in
+    scenario 10. A re-export after the release changes `CLAUDE.md` upstream does offer it.
+20. **Bridged run.** A pre-0.20 CLI fixture runs `upgrade --yes` on a terminal. It
+    bridges with `--confirmed`, shows no menu, and leaves candidates as today.
 
 ## Invariants
 
-- No prompt without a terminal on stdin. `--yes` never prompts.
+- No prompt without a terminal on stdin. `--yes` and bridged runs never prompt.
 - The walk changes only the destination (take or edit), its candidates, and the upstream
-  and ownership records, through `payload_acknowledge_merge`.
+  and ownership records, through `payload_acknowledge_merge`. It never changes
+  `.claude/settings.json` or `.codex/hooks.json`, which only `migrate_guards` rewrites,
+  after activation passes.
+- An offer once acknowledged is not offered again by export or upgrade until the
+  upstream bytes change.
 - Only an explicit `k` or `t` acknowledges. `d`, `q`, EOF, repeated unknown answers and
   failures never do.
 - The version advances only by the existing rule: no `.agentic-new*` left and guards
@@ -369,7 +412,7 @@ step lands as its own commit on that branch and closes its issue with `Fixes #N`
 
 ## Definition of done (whole brief)
 - Every step's DoD is met, and `make check` and `make test` are green.
-- Scenarios 1–18 are covered by named tests.
+- Scenarios 1–20 are covered by named tests.
 - `ADOPTION.md` covers setup, the walk, the `--yes` path and the stuck-adoption rerun.
 - `CHANGELOG.md` has a 0.22.0 entry. It tells 0.21 adopters to rerun `upgrade` once, and
   to merge an edited `scripts/agentic-flow` and run `--merged` on it first.
@@ -398,16 +441,25 @@ make test                   # end of brief
   takes the command and an ordered list of prompt and answer pairs. Move the uninstall
   test onto it.
 - Include the `payload_walk_render` hook, as in *Interface*. Upgrade does not define it.
-- In `upgrade_cmd`, when stdin is a terminal and `--yes` was not given, call the walk
-  after the upstream write and **before** `migrate_guards`. Guard migration then checks
-  what the walk left. Guard the call with `declare -F` so a `--ref` to an older release
-  skips it. Leave the non-terminal confirmation refusal as it is.
-- After the apply, run `config init --missing` through `$root/scripts/lib/config.sh`. On
-  failure, warn and continue.
+- In `upgrade_cmd`, call the walk after the upstream write and **before**
+  `migrate_guards`, so guard migration checks what the walk left. Call it only when all
+  of these hold:
+  - stdin is a terminal;
+  - `--yes` was not given;
+  - the run is not bridged (`--confirmed`). A pre-0.20 bridge does not forward `--yes`,
+    and those adopters rerun anyway.
+
+  Pass `.claude/settings.json` and `.codex/hooks.json` as hand-only paths, the same two
+  that the `--force` loop already protects. Guard the call with `declare -F` so a
+  `--ref` to an older release skips it. Leave the non-terminal confirmation refusal as
+  it is.
+- Run `config init --missing` through `$root/scripts/lib/config.sh` after the walk (or
+  straight after the upstream write when there is no walk) and before guard migration.
+  On failure, warn and continue.
 - Replace the closing hint: rerun `scripts/agentic-flow upgrade` in a terminal to walk
   the candidates, or merge by hand and use `upgrade --merged <path>`.
 
-**Test:** scenarios 1 (upgrade part), 2–9 and 14.
+**Test:** scenarios 1 (upgrade part), 2–9, 14 and 20.
 
 **DoD:** an upgrade on a terminal can finish with every candidate resolved and the
 version advanced, and any upgrade adds missing config keys.
@@ -416,8 +468,8 @@ version advanced, and any upgrade adds missing config keys.
 - `payload_acknowledge_merge` reloads and rewrites the upstream and ownership records.
   Call it only after `upgrade_cmd`'s own upstream write, and check that the installation
   record written afterwards still uses the manifest loaded for the apply.
-- `migrate_guards` reads files that the walk can change. Never cache its inputs from
-  before the walk.
+- `migrate_guards` reads files that the walk can change, such as
+  `config/command-policy.tsv`. Never cache its inputs from before the walk.
 - A preview of a candidate with a pending offer must not change the record (`k` and `t`
   only).
 - Fixture counts may change. Measure them and update `config/test-budgets.tsv`, and
@@ -444,10 +496,16 @@ version advanced, and any upgrade adds missing config keys.
      scope record to resolve them from.
   2. Only after that succeeds, stamp the version.
   3. Then promote the stack stamp.
-- Rerunning init over an existing adoption already re-offers differing files. Document
-  that as the way out of a stuck adoption, with no new code.
+- In `payload_apply_entry`, apply upgrade's `kept` rule in export mode too, when an
+  upstream record exists: a destination whose `accepted=` equals the incoming upstream
+  hash is kept, with no candidate and no new offer. The acknowledgement from an earlier
+  walk then survives a rerun for the same upstream bytes. Leave the `overwrite` rule
+  upgrade-only, so export still never replaces a file.
+- Rerunning init over a stuck adoption, whose candidates were deleted without an
+  acknowledgement, still re-offers those paths. Document that as the way out, with no
+  new code.
 
-**Test:** scenarios 10–13, and scenario 1's `--yes` path unchanged.
+**Test:** scenarios 10–13 and 19, and scenario 1's `--yes` path unchanged.
 
 **DoD:** a first adoption into a repo with existing contracts can finish with
 `.agentic-flow-version` and no hand-moved stamp.
@@ -456,6 +514,9 @@ version advanced, and any upgrade adds missing config keys.
 - `payload-apply.sh` starts with the 0.19 bridge check, which reads `FUNCNAME`. Init
   sources it at top level, so it must not trigger; keep it that way.
 - Keep the `init.sh --help` `sed` range in step with the usage comment.
+- The export `kept` rule changes re-export of a locally edited file whose upstream is
+  unchanged: it no longer gets a candidate. Update the export tests that expected one,
+  and keep the first-export and changed-upstream cases offering a candidate.
 **Red-first:** `export` — scripts/tests/export.sh scripts/self-test.sh
 **Commit:** `Walk merge candidates during init and promote a merged adoption`
 
@@ -472,8 +533,10 @@ notes describe all three steps.
 - In `roles_load`, treat a missing or non-github.com origin as an empty operator layer,
   as `config_operator_path` already does. `roles set --scope operator` still refuses
   with today's message.
-- At the end of interactive `init.sh`, run `scripts/agentic-flow setup` in the target.
-  Otherwise print the hint.
+- At the end of interactive `init.sh`, run `scripts/agentic-flow setup` in the target
+  only when the target is inside a Git work tree. Otherwise (including when `git init`
+  was declined), and with `--yes` or no terminal, print the hint. `setup` itself exits 2
+  outside a Git work tree.
 - Add deny rows for `setup` in the same six forms as `uninstall`, regenerate the native
   rules, and update `docs/reference/command-policy-coverage.md`.
 - Update the usage text, `ADOPTION.md` (setup; *Upgrading*: the walk, `--yes`, a rerun
@@ -489,7 +552,7 @@ that reproduce them. Agents cannot run it. The release documents all three steps
 **Risks:**
 - An empty operator layer must not hide a real override. Only a missing or
   non-github.com origin makes it empty. Any other operator-path error still fails.
-- Fake CLIs on `PATH` must not be probed by accident. Scenario 11 declines the probe, and
+- Fake CLIs on `PATH` must not be probed by accident. Scenario 15 declines the probe, and
   a separate case answers `Y` with a fake that exits non-zero, expecting exit 1.
 - `ADOPTION.md` and the usage text count toward the role-bundle word ceilings. Run
   `scripts/measure-harness.sh` before committing.
