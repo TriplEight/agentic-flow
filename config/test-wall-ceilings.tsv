@@ -1,7 +1,8 @@
 # group or group:tag	ceiling in whole seconds
 export	560
 contracts	175
-upgrade	120
+# On 2026-11-28 the terminal walk and guard scenarios brought the focused source run to 212s.
+upgrade	260
 upgrade:upstream	60
 # On 2026-11-27 uninstall apply, undo and export took 68s alone and 167s with the full suites running.
 upgrade:uninstall	180

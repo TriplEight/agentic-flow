@@ -687,6 +687,115 @@ payload_acknowledge_merge() { # <target-root> <destination>
   payload_upstream_write "$root"
 }
 
+payload_walk_diff() { # <destination> <shown candidate>
+  # diff exits 1 for differences, including binary files. Drain the output so
+  # the preview limit cannot turn a successful diff into a broken pipe.
+  {
+    LC_ALL=C diff -u -- "$1" "$2" 2>/dev/null ||
+      { [ "$?" -eq 1 ] || printf '(diff unavailable)\n'; }
+  } | awk 'NR == 1 && /^Binary files .* differ$/ { print "(diff unavailable)"; next } NR <= 80' >&2
+}
+
+payload_walk_candidates() ( # <target-root> [<hand-only destination>...]; manifest expanded
+  local root="$1" path dst offer candidate source shown temp='' answer hand_only
+  local i=0 resolved=0 pending=0 unknown stop=false
+  shift
+  trap '[ -z "$temp" ] || rm -f -- "$temp"' EXIT
+  payload_upstream_load "$root" inspect
+  # Read the sorted paths on a separate descriptor. The menu and editor both
+  # need the original stdin.
+  while IFS= read -r -u 3 path; do
+    dst="$root/$path"
+    payload_find_candidates "$dst"
+    [ "${#PAYLOAD_CANDIDATES[@]}" -gt 0 ] || continue
+    pending=$((pending + 1))
+    [ "$stop" = false ] || continue
+
+    for hand_only in "$@"; do
+      if [ "$path" = "$hand_only" ]; then
+        printf 'merge by hand: %s\n' "$path" >&2
+        continue 2
+      fi
+    done
+    payload_upstream_lookup "$path"
+    offer=${PAYLOAD_UPSTREAM_OFFERED[$PAYLOAD_UPSTREAM_INDEX]:-}
+    source=''
+    if [ -n "$offer" ]; then
+      if [ "${#PAYLOAD_CANDIDATES[@]}" -eq 1 ]; then
+        source=${PAYLOAD_CANDIDATES[0]}
+      else
+        for candidate in "${PAYLOAD_CANDIDATES[@]}"; do
+          if [ "$(payload_sha256 "$candidate" 2>/dev/null)" = "$offer" ]; then
+            source=$candidate
+            break
+          fi
+        done
+      fi
+    fi
+    if [ -z "$source" ]; then
+      printf 'merge by hand: %s\n' "$path" >&2
+      continue
+    fi
+
+    shown=$source
+    if declare -F payload_walk_render >/dev/null; then
+      if temp=$(mktemp "${TMPDIR:-/tmp}/agentic-flow-walk.XXXXXX") &&
+        payload_walk_render "$path" "$source" "$temp" >&2 &&
+        perl -e 'my @src = stat($ARGV[0]); @src && chmod($src[2] & 07777, $ARGV[1]) or exit 1' "$source" "$temp"; then
+        shown=$temp
+      else
+        printf 'merge by hand: %s\n' "$path" >&2
+        [ -z "$temp" ] || rm -f -- "$temp"
+        temp=''
+        continue
+      fi
+    fi
+
+    printf '\nMerge candidate: %s\n' "$path" >&2
+    payload_walk_diff "$dst" "$shown"
+    unknown=0
+    while :; do
+      printf '[k]eep mine  [t]ake upstream  [e]dit  [d]efer  [q]uit: ' >&2
+      IFS= read -r answer || answer=q
+      case "$answer" in
+        k|t)
+          if [ "$answer" = t ] && ! {
+            payload_safe_path "$root" "$path" && { [ ! -e "$dst" ] || [ -f "$dst" ]; } &&
+              cp -p -- "$shown" "$dst";
+          }; then
+            printf 'warning: could not take upstream for %s; merge by hand\n' "$path" >&2
+            break
+          fi
+          payload_acknowledge_merge "$root" "$path"
+          resolved=$((resolved + 1))
+          pending=$((pending - 1))
+          break ;;
+        e)
+          if ! payload_safe_path "$root" "$path" || ! "${VISUAL:-${EDITOR:-vi}}" "$dst"; then
+            printf 'warning: editor failed for %s\n' "$path" >&2
+          fi
+          payload_walk_diff "$dst" "$shown" ;;
+        d) break ;;
+        q) stop=true; break ;;
+        *)
+          unknown=$((unknown + 1))
+          if [ "$unknown" -gt 5 ]; then
+            printf 'deferring %s after repeated unknown answers\n' "$path" >&2
+            break
+          fi ;;
+      esac
+    done
+    [ -z "$temp" ] || rm -f -- "$temp"
+    temp=''
+  done 3< <(
+    while [ "$i" -lt "${#DESTS[@]}" ]; do
+      payload_is_excluded "${FILES[$i]}" || printf '%s\n' "${DESTS[$i]}"
+      i=$((i + 1))
+    done | LC_ALL=C sort
+  )
+  printf 'resolved %s, pending %s\n' "$resolved" "$pending" >&2
+)
+
 payload_candidate_matches() { # <source> <candidate>
   [ -f "$2" ] && [ ! -L "$2" ] && cmp -s "$1" "$2"
 }

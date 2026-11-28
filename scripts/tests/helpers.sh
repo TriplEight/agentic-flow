@@ -35,6 +35,68 @@ fail() {
   exit 1
 }
 
+pty_answers() { # <command> [args...] -- [<prompt> <answer>...]
+  python3 - "$@" <<'PYTHON'
+import errno
+import os
+import pty
+import select
+import subprocess
+import sys
+import time
+
+args = sys.argv[1:]
+separator = args.index("--")
+answers = args[separator + 1:]
+if not separator or len(answers) % 2:
+    sys.exit("pty_answers requires a command followed by -- and prompt/answer pairs")
+pairs = iter(zip(answers[::2], answers[1::2]))
+next_pair = next(pairs, None)
+before_answer = os.environ.get("PTY_BEFORE_FIRST_ANSWER")
+
+master, slave = pty.openpty()
+process = subprocess.Popen(args[:separator], stdin=slave, stdout=slave, stderr=slave)
+os.close(slave)
+output = bytearray()
+offset = 0
+deadline = time.monotonic() + 30
+try:
+    while time.monotonic() < deadline and len(output) < 1024 * 1024:
+        readable, _, _ = select.select([master], [], [], 0.1)
+        if not readable:
+            continue
+        try:
+            chunk = os.read(master, 8192)
+        except OSError as error:
+            if error.errno != errno.EIO:
+                raise
+            break
+        if not chunk:
+            break
+        output.extend(chunk)
+        while next_pair is not None:
+            prompt, answer = map(os.fsencode, next_pair)
+            index = output.find(prompt, offset)
+            if index < 0:
+                break
+            if before_answer:
+                subprocess.run([before_answer], check=True, timeout=5)
+                before_answer = None
+            os.write(master, answer if answer == b"\x04" else answer + b"\n")
+            offset = index + len(prompt)
+            next_pair = next(pairs, None)
+    if next_pair is not None:
+        sys.exit(f"pty_answers did not see prompt {next_pair[0]!r}")
+    sys.exit(process.wait(timeout=1))
+finally:
+    sys.stdout.buffer.write(output)
+    if process.poll() is None:
+        process.kill()
+        process.wait()
+    os.close(master)
+PYTHON
+}
+
 link_test_budget_config() { # <fixture root>
   mkdir -p "$1/config" "$1/scripts/lib"
   ln "$ROOT/config/config-keys.tsv" "$ROOT/config/test-budgets.tsv" "$1/config/"

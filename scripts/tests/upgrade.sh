@@ -4,52 +4,222 @@
 AGENTIC_FLOW_CLI="$ROOT/scripts/agentic-flow"
 assert_file "$AGENTIC_FLOW_CLI"
 
-uninstall_terminal() {
-  python3 - "$AGENTIC_FLOW_CLI" "$1" <<'PYTHON'
-import errno
-import os
-import pty
-import select
-import subprocess
-import sys
-import time
+# shellcheck disable=SC2015 # Each conjunction is a single test assertion.
+upgrade_walk_scenarios() (
+  local source="$UPGRADE_SOURCE" log="$TMP/upgrade-walk.log" path offer before old_version
+  local confirm='Apply agentic-flow upgrade now?' menu='[k]eep mine'
+  local claude_prompt=$'Merge candidate: CLAUDE.md\r\n' docs_prompt=$'Merge candidate: scripts/docs-index.sh\r\n'
+  local expected_version
 
-master, slave = pty.openpty()
-process = subprocess.Popen([sys.argv[1], "uninstall"], stdin=slave, stdout=slave, stderr=slave)
-os.close(slave)
-output = bytearray()
-prompt = b"Stage these uninstall deletions?"
-answered = False
-deadline = time.monotonic() + 15
-try:
-    while time.monotonic() < deadline and len(output) < 1024 * 1024:
-        readable, _, _ = select.select([master], [], [], 0.1)
-        if not readable:
-            continue
-        try:
-            chunk = os.read(master, 8192)
-        except OSError as error:
-            if error.errno != errno.EIO:
-                raise
-            break
-        if not chunk:
-            break
-        output.extend(chunk)
-        if not answered and prompt in output:
-            if sys.argv[2] == "change":
-                with open("scripts/doctor.sh", "ab") as changed:
-                    changed.write(b"changed after preview\n")
-            os.write(master, b"n\n" if sys.argv[2] == "decline" else b"y\n")
-            answered = True
-    sys.stdout.buffer.write(output)
-    sys.exit(process.wait(timeout=1) if output.count(prompt) == 1 else 1)
-finally:
-    if process.poll() is None:
-        process.kill()
-        process.wait()
-    os.close(master)
-PYTHON
-}
+  # Extend the small local release used above with the normal config and CLI entry points.
+  ln "$ROOT/scripts/lib/config.sh" "$ROOT/scripts/lib/config-data.pl" "$ROOT/scripts/lib/roles.sh" "$source/scripts/lib/"
+  ln "$AGENTIC_FLOW_CLI" "$source/scripts/agentic-flow"
+  cat "$ROOT/config/config-keys.tsv" > "$source/config/config-keys.tsv"
+  printf 'packet.fixture_key\tproject\tint:1-5\t2\tfixture key\n' >> "$source/config/config-keys.tsv"
+  printf '%s\t%s\tcore\tpreserve\texport\n' config/config-keys.tsv config/config-keys.tsv \
+    scripts/agentic-flow scripts/agentic-flow >> "$source/config/payload.tsv"
+  git -C "$source" add -- config/config-keys.tsv config/payload.tsv scripts/agentic-flow scripts/lib
+  git -C "$source" commit -qm 'Ship config initialization and the upgrade CLI'
+  expected_version="10.0.0+$(git -C "$source" rev-parse --short HEAD)"
+
+  walk_fixture() {
+    mkdir "$TMP/$1"
+    cd "$TMP/$1"
+    mkdir scripts
+    old_version=installed-before-walk
+    printf '%s\n' "$old_version" > .agentic-flow-version
+    printf 'origin %s\nref main\n' "$UPGRADE_SOURCE_URL" > .agentic-flow-source
+    printf '# local guidance\n' > CLAUDE.md
+    printf '# local docs command\n' > scripts/docs-index.sh
+  }
+
+  walk_upgrade() {
+    pty_answers "$AGENTIC_FLOW_CLI" upgrade -- "$confirm" y "$@" > "$log" 2>&1 ||
+      { cat "$log" >&2; fail 'interactive upgrade did not finish'; }
+  }
+
+  walk_fixture skip-defer-eof-keep
+  "$AGENTIC_FLOW_CLI" upgrade --yes > "$log" 2>&1 || fail 'non-interactive --yes upgrade failed'
+  assert_file .agentic-flow/config
+  grep -Fxq '#packet.fixture_key=2' .agentic-flow/config || fail 'upgrade did not write the config template'
+  printf '# adopter config\nreview.max_bounces=3\n' > "$TMP/upgrade-config-before"
+  cat "$TMP/upgrade-config-before" > .agentic-flow/config
+  pty_answers "$AGENTIC_FLOW_CLI" upgrade --yes -- > "$log" 2>&1 || fail 'terminal --yes upgrade failed'
+  if grep -Fq "$menu" "$log"; then fail '--yes showed the candidate menu'; fi
+  head -n 2 .agentic-flow/config | cmp -s - "$TMP/upgrade-config-before" &&
+    grep -Fxq '#packet.fixture_key=2' .agentic-flow/config || fail 'upgrade changed existing config lines or missed a key'
+  before=$(cksum .agentic-flow-upstream .agentic-flow-ownership CLAUDE.md.agentic-new scripts/docs-index.sh.agentic-new)
+  walk_upgrade "$claude_prompt" d "$docs_prompt" q
+  [ "$before" = "$(cksum .agentic-flow-upstream .agentic-flow-ownership CLAUDE.md.agentic-new scripts/docs-index.sh.agentic-new)" ] &&
+    grep -Fxq "$old_version" .agentic-flow-version && grep -Fxq "$expected_version" .agentic-flow-candidate-version ||
+    fail 'defer and quit changed the offers, candidates or version'
+  grep -Fq 'resolved 0, pending 2' "$log" && grep -Fq 'upgrade in a terminal' "$log" &&
+    grep -Fq 'upgrade --merged <path>' "$log" || fail 'pending upgrade omitted resolution guidance'
+
+  walk_upgrade "$claude_prompt" k "$docs_prompt" $'\004'
+  assert_no_file CLAUDE.md.agentic-new
+  assert_file scripts/docs-index.sh.agentic-new
+  grep -Fq 'resolved 1, pending 1' "$log" || fail 'EOF did not leave the second candidate pending'
+  walk_upgrade "$docs_prompt" k
+  if grep -Fq 'Merge candidate: CLAUDE.md' "$log"; then fail 'rerun offered the candidate already kept before EOF'; fi
+  for path in CLAUDE.md scripts/docs-index.sh; do
+    case "$path" in CLAUDE.md) offer=$(payload_sha256 "$source/templates/harness/$path") ;;
+      *) offer=$(payload_sha256 "$source/$path") ;; esac
+    grep -Fxq "accepted=$offer  $path" .agentic-flow-upstream || fail "keep did not acknowledge $path"
+    grep -Fxq "file=$(payload_sha256 "$path")  $path" .agentic-flow-installation ||
+      fail "walk lost the installation record for $path"
+    assert_no_file "$path.agentic-new"
+  done
+  if grep -q '^offered=' .agentic-flow-upstream || grep -q '^candidate=' .agentic-flow-ownership; then
+    fail 'keep retained an offer or a candidate ownership row'
+  fi
+  grep -Fxq '# local guidance' CLAUDE.md && grep -Fxq '# local docs command' scripts/docs-index.sh ||
+    fail 'keep changed local bytes'
+  grep -Fxq "$expected_version" .agentic-flow-version || fail 'keep did not advance the installed version'
+  assert_no_file .agentic-flow-candidate-version
+  "$AGENTIC_FLOW_CLI" upgrade --yes > "$log" 2>&1 || fail 'upgrade after keep failed'
+  grep -Eq 'kept +CLAUDE.md$' "$log" && grep -Eq 'kept +scripts/docs-index.sh$' "$log" ||
+    fail 'upgrade reoffered an acknowledged candidate'
+
+  walk_fixture no-matching-offer
+  cat "$source/templates/harness/CLAUDE.md" > CLAUDE.md
+  cat "$source/scripts/docs-index.sh" > scripts/docs-index.sh
+  printf 'unrecorded candidate\n' > CLAUDE.md.agentic-new
+  printf 'stale candidate\n' > scripts/docs-index.sh.agentic-new
+  printf 'another stale candidate\n' > scripts/docs-index.sh.agentic-new.other
+  offer=$(payload_sha256 "$source/scripts/docs-index.sh")
+  printf 'offered=%s  scripts/docs-index.sh\n' "$offer" > .agentic-flow-upstream
+  walk_upgrade
+  grep -Fq 'merge by hand: CLAUDE.md' "$log" && grep -Fq 'merge by hand: scripts/docs-index.sh' "$log" &&
+    grep -Fxq "$old_version" .agentic-flow-version || fail 'unwalkable paths did not stay pending'
+  if grep -Fq "$menu" "$log"; then fail 'unwalkable candidate was prompted'; fi
+
+  walk_fixture take-and-edit
+  printf '# stale offer\n' > CLAUDE.md.agentic-new
+  "$AGENTIC_FLOW_CLI" upgrade --yes > "$log" 2>&1 || fail 'could not seed the matching suffixed candidate'
+  chmod 0751 CLAUDE.md.agentic-new.*
+  cat > "$TMP/walk-editor" <<'EDITOR'
+#!/usr/bin/env bash
+printf 'edited by operator\n' >> "$1"
+EDITOR
+  chmod +x "$TMP/walk-editor"
+  EDITOR="$TMP/walk-editor" VISUAL='' walk_upgrade "$claude_prompt" t "$docs_prompt" e '-edited by operator' k
+  cmp -s CLAUDE.md "$source/templates/harness/CLAUDE.md" &&
+    perl -e 'exit(((stat $ARGV[0])[2] & 07777) == 0751 ? 0 : 1)' CLAUDE.md ||
+    fail 'take did not install the matching suffixed candidate and its mode'
+  grep -Fq -- '-edited by operator' "$log" && grep -Fxq 'edited by operator' scripts/docs-index.sh ||
+    fail 'edit did not refresh the diff or keep the edited bytes'
+  [ -z "$(find . -type f -name '*.agentic-new*' -print -quit)" ] || fail 'take or edit left candidates behind'
+  "$AGENTIC_FLOW_CLI" upgrade --yes > "$log" 2>&1 || fail 'upgrade after take failed'
+  assert_no_file CLAUDE.md.agentic-new
+  if grep -Eq 'kept +CLAUDE.md$' "$log" || ! grep -Eq '1 kept\.' "$log"; then
+    fail 'upgrade did not classify the taken candidate as same and the edited one as kept'
+  fi
+
+  walk_fixture take-new-registry
+  mkdir config .agentic-flow
+  sed '$d' "$source/config/config-keys.tsv" > config/config-keys.tsv
+  cat "$TMP/upgrade-config-before" > .agentic-flow/config
+  walk_upgrade "$claude_prompt" k $'Merge candidate: config/config-keys.tsv\r\n' t "$docs_prompt" k
+  cmp -s config/config-keys.tsv "$source/config/config-keys.tsv" &&
+    grep -Fxq '#packet.fixture_key=2' .agentic-flow/config || fail 'upgrade initialized config before taking the registry'
+  printf 'invalid fixture config\n' > .agentic-flow/config
+  printf '%s\n' "$old_version" > .agentic-flow-version
+  "$AGENTIC_FLOW_CLI" upgrade --yes > "$log" 2>&1 || fail 'config initialization failure stopped the upgrade'
+  grep -Fq 'warning: could not initialize missing config keys' "$log" &&
+    grep -Fxq "$expected_version" .agentic-flow-version || fail 'config failure did not warn and continue'
+
+  walk_fixture customized-cli
+  cat "$AGENTIC_FLOW_CLI" > scripts/agentic-flow
+  printf '\n# local CLI customization\n' >> scripts/agentic-flow
+  chmod +x scripts/agentic-flow
+  scripts/agentic-flow upgrade --yes > "$log" 2>&1 || fail 'initial upgrade of customized CLI failed'
+  grep -Fxq '# local CLI customization' scripts/agentic-flow &&
+    cmp -s "$AGENTIC_FLOW_CLI" scripts/agentic-flow.agentic-new || fail 'upgrade did not offer the customized CLI'
+  cat scripts/agentic-flow.agentic-new > scripts/agentic-flow
+  scripts/agentic-flow upgrade --merged scripts/agentic-flow > "$log" 2>&1 || fail 'could not acknowledge the merged CLI'
+  pty_answers scripts/agentic-flow upgrade -- "$confirm" y "$claude_prompt" k "$docs_prompt" k > "$log" 2>&1 &&
+    grep -Fxq "$expected_version" .agentic-flow-version || fail 'merged CLI could not walk the remaining candidates'
+)
+
+upgrade_walk_guard_scenarios() (
+  local source="$ADOPTER_TWIN_SOURCE" log="$TMP/upgrade-walk-guards.log" before guards_before
+  local confirm='Apply agentic-flow upgrade now?' menu='[k]eep mine'
+  local policy_prompt=$'Merge candidate: config/command-policy.tsv\r\n'
+  cd "$ADOPTER_TWIN"
+
+  # Settle unrelated customizations so only the policy can keep the version pending.
+  cat "$source/templates/harness/CLAUDE.md" > CLAUDE.md
+  cat "$source/templates/harness/Makefile" > Makefile
+  cat "$source/docs/README.md" > docs/README.md
+  cat "$source/.claude/settings.json" > .claude/settings.json
+  cat "$source/.codex/hooks.json" > .codex/hooks.json
+  printf '\n# local policy note\n' >> config/command-policy.tsv
+  pty_answers scripts/agentic-flow upgrade -- "$confirm" y "$policy_prompt" t > "$log" 2>&1 ||
+    { cat "$log" >&2; fail 'could not take the policy candidate'; }
+  if ! cmp -s config/command-policy.tsv "$source/config/command-policy.tsv" ||
+    grep -Fxq 'older-adopter' .agentic-flow-version || [ -e .agentic-flow-candidate-version ]; then
+    cat "$log" >&2
+    fail 'guard migration did not activate the policy taken in the same upgrade'
+  fi
+
+  adopter_twin_build
+  before=$(tree_digest "$PWD")
+  scripts/agentic-flow upgrade --force > "$log" 2>&1 && fail 'non-terminal --force ran without --yes'
+  if ! grep -Fq 'pass --yes' "$log" || [ "$before" != "$(tree_digest "$PWD")" ]; then
+    fail 'non-terminal --force changed the project or omitted the confirmation error'
+  fi
+  pty_answers scripts/agentic-flow upgrade --yes --force -- > "$log" 2>&1 || fail 'terminal --yes --force failed'
+  if grep -Fq "$menu" "$log" || grep -Fxq 'older-adopter' .agentic-flow-version ||
+    [ -e .agentic-flow-candidate-version ]; then
+    cat "$log" >&2
+    fail 'force prompted or failed to advance with active guards'
+  fi
+  assert_file .claude/settings.json.agentic-new
+
+  adopter_twin_build
+  guards_before=$(cksum .claude/settings.json .codex/hooks.json)
+  # Keep activation from installing its rules or retiring the old registrations.
+  export CODEX_HOME="$TMP/walk-conflicting-rules"
+  mkdir -p "$CODEX_HOME/rules/agentic-flow.rules"
+  pty_answers scripts/agentic-flow upgrade -- "$confirm" y "$menu" q > "$log" 2>&1 ||
+    { cat "$log" >&2; fail 'could not walk with pending guard registrations'; }
+  if ! grep -Fq 'merge by hand: .claude/settings.json' "$log" ||
+    ! grep -Fq 'merge by hand: .codex/hooks.json' "$log" ||
+    grep -Eq 'Merge candidate: \.(claude/settings|codex/hooks)\.json' "$log" ||
+    ! grep -Fxq 'older-adopter' .agentic-flow-version ||
+    ! grep -Fq 'pending: command policy not active' "$log" ||
+    [ "$guards_before" != "$(cksum .claude/settings.json .codex/hooks.json)" ]; then
+    cat "$log" >&2
+    fail 'walk prompted for a guard or changed it while activation was pending'
+  fi
+
+  local library=scripts/lib/payload-apply.sh old_ref=pre-walk-fixture
+  git -C "$source" checkout -qb "$old_ref"
+  # Keep the current guard migration fixture but remove the optional walker.
+  sed '/^payload_walk_diff() /,/^payload_candidate_matches() /{ /^payload_candidate_matches() /!d; }' \
+    "$source/$library" > "$source/$library.next"
+  mv "$source/$library.next" "$source/$library"
+  git -C "$source" add -- "$library"
+  git -C "$source" commit -qm 'Seed older upgrade library without the walker'
+  git -C "$source" checkout -q main
+
+  adopter_twin_build
+  pty_answers "$AGENTIC_FLOW_CLI" upgrade --ref "$old_ref" -- "$confirm" y > "$log" 2>&1 ||
+    { cat "$log" >&2; fail 'interactive upgrade could not use an older library'; }
+  if grep -Fq "$menu" "$log"; then fail 'older ref opened the candidate menu'; fi
+  adopter_twin_build
+  guards_before=$(cksum .claude/settings.json .codex/hooks.json)
+  pty_answers "$AGENTIC_FLOW_CLI" upgrade --yes --force --ref "$old_ref" -- > "$log" 2>&1 ||
+    { cat "$log" >&2; fail 'force could not use an older library'; }
+  if grep -Fq "$menu" "$log" || ! grep -Fq 'pending: command policy not active' "$log" ||
+    ! grep -Fxq 'older-adopter' .agentic-flow-version ||
+    [ "$guards_before" != "$(cksum .claude/settings.json .codex/hooks.json)" ]; then
+    cat "$log" >&2
+    fail 'force with an older ref changed guard registrations or stamped with pending activation'
+  fi
+  assert_file .agentic-flow-candidate-version
+)
 
 # shellcheck disable=SC2016 # jq expressions use jq variables.
 uninstall_scenarios() (
@@ -266,10 +436,18 @@ uninstall_scenarios() (
   git update-index --assume-unchanged -- pending-only
 
   before=$(uninstall_snapshot)
-  uninstall_terminal decline > "$TMP/uninstall-terminal.log" || fail 'interactive uninstall did not accept a no response'
+  pty_answers "$AGENTIC_FLOW_CLI" uninstall -- 'Stage these uninstall deletions?' n \
+    > "$TMP/uninstall-terminal.log" || fail 'interactive uninstall did not accept a no response'
   [ "$before" = "$(uninstall_snapshot)" ] || fail 'interactive uninstall wrote after a no response'
+  cat > "$TMP/change-after-uninstall-preview" <<'CHANGE'
+#!/usr/bin/env bash
+printf 'changed after preview\n' >> scripts/doctor.sh
+CHANGE
+  chmod +x "$TMP/change-after-uninstall-preview"
   status=0
-  uninstall_terminal change > "$TMP/uninstall-terminal.log" || status=$?
+  PTY_BEFORE_FIRST_ANSWER="$TMP/change-after-uninstall-preview" \
+    pty_answers "$AGENTIC_FLOW_CLI" uninstall -- 'Stage these uninstall deletions?' y \
+    > "$TMP/uninstall-terminal.log" || status=$?
   if [ "$status" != 3 ] || ! grep -q 'plan-changed' "$TMP/uninstall-terminal.log"; then
     fail 'confirmation accepted a changed plan'
   fi
@@ -875,6 +1053,8 @@ if ! cmp -s "$UPGRADE_SOURCE/adopter-file" "$UPGRADE_CLEAN/adopter-file" ||
   fail 'upgrade did not record the path it re-created'
 fi
 
+upgrade_walk_scenarios
+
 # An installed pre-F-7 upgrader parses the fetched five-column manifest with its
 # installed library. Prove that path before the replacement CLI can read new state.
 if [ -f "$ROOT/scripts/export.sh" ]; then
@@ -1004,6 +1184,8 @@ if [ -f "$ROOT/scripts/export.sh" ]; then
     git checkout -- Makefile
     adopter_twin_preserved
   )
+  adopter_twin_build
+  upgrade_walk_guard_scenarios
 fi
 
 if [ -f "$ROOT/scripts/export.sh" ]; then
@@ -1065,55 +1247,14 @@ if [ -f "$ROOT/scripts/export.sh" ]; then
       mv "$foreign_fetch" "$bridge_temp/foreign-owner-rejected"
     fi
 
-    status=0
-    python3 - > "$TMP/bridge-pty.out" 2>&1 <<'PYTHON' || status=$?
-import errno
-import os
-import pty
-import select
-import subprocess
-import sys
-import time
-
-master, slave = pty.openpty()
-process = subprocess.Popen(
-    ["scripts/agentic-flow", "upgrade"], stdin=slave, stdout=slave, stderr=slave
-)
-os.close(slave)
-output = bytearray()
-prompt = b"Apply agentic-flow upgrade now?"
-answered = False
-deadline = time.monotonic() + 30
-try:
-    while time.monotonic() < deadline and len(output) < 1024 * 1024:
-        readable, _, _ = select.select([master], [], [], 0.2)
-        if not readable:
-            continue
-        try:
-            chunk = os.read(master, 8192)
-        except OSError as error:
-            if error.errno != errno.EIO:
-                raise
-            break
-        if not chunk:
-            break
-        output.extend(chunk)
-        if not answered and prompt in output:
-            os.write(master, b"y\n")
-            answered = True
-        if output.count(prompt) > 1:
-            break
-    sys.stdout.buffer.write(output)
-    sys.exit(process.wait(timeout=1) if output.count(prompt) == 1 else 1)
-finally:
-    if process.poll() is None:
-        process.kill()
-        process.wait()
-    os.close(master)
-PYTHON
-    [ "$status" -eq 0 ] || { cat "$TMP/bridge-pty.out" >&2; fail 'legacy interactive upgrade did not complete'; }
-    [ "$(awk '/Apply agentic-flow upgrade now/ {n++} END {print n+0}' "$TMP/bridge-pty.out")" -eq 1 ] \
-      || fail 'legacy interactive upgrade did not prompt exactly once'
+    pty_answers scripts/agentic-flow upgrade -- 'Apply agentic-flow upgrade now?' y > "$TMP/bridge-pty.out" 2>&1 \
+      || { cat "$TMP/bridge-pty.out" >&2; fail 'legacy interactive upgrade did not complete'; }
+    if [ "$(grep -c 'Apply agentic-flow upgrade now' "$TMP/bridge-pty.out")" -ne 1 ] ||
+      grep -Fq '[k]eep mine' "$TMP/bridge-pty.out"; then
+      fail 'legacy interactive upgrade prompted after bridging'
+    fi
+    assert_file .agentic-flow-candidate-version
+    assert_file .claude/settings.json.agentic-new
     [ -f "$bridge_temp/keep" ] &&
       [ -z "$(find "$bridge_temp" -type d -name 'agentic-flow-fetch.*' -print)" ] \
       || fail 'bridge did not clean exactly its fetched release'
@@ -1248,7 +1389,12 @@ if [ -f "$ROOT/scripts/export.sh" ]; then
       git -C "$ADOPTER_TWIN_SOURCE" commit -qm 'Release upstream tracking fixture'
     }
 
-    twin_upgrade
+    pty_answers scripts/agentic-flow upgrade --yes -- > "$TMP/upstream-upgrade.out" 2>&1 \
+      || { cat "$TMP/upstream-upgrade.out" >&2; fail 'legacy --yes upgrade did not complete on a terminal'; }
+    if grep -Eq 'Apply agentic-flow upgrade now|\[k\]eep mine' "$TMP/upstream-upgrade.out"; then
+      fail 'legacy --yes upgrade prompted after bridging'
+    fi
+    assert_file .agentic-flow-candidate-version
     offered=$(twin_upstream_hash templates/harness/CLAUDE.md)
     grep -Fxq "offered=$offered  CLAUDE.md" "$record" \
       || fail 'legacy entry did not record the upstream candidate'
