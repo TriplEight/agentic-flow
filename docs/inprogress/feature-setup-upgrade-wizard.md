@@ -1,7 +1,7 @@
 <!-- TRIAGE (first pass · 2026-11-28) -->
 > **Type:** Feature · **Status:** 🟦 Proposal
 > **Assurance:** Strict (changes how `upgrade` and `init.sh` write adopter files, the upstream record and the version stamps; adds a command-policy floor row; project baseline is Standard)
-> Phase 4 of [harness configurability](product-harness-configurability.md) (area D). `upgrade` and `init.sh` walk each merge candidate on a terminal (keep, take, edit or defer) and advance the version once none is left. `upgrade` adds new config keys. A new `agentic-flow setup` chooses station CLIs and plan defaults through `roles set` and `config set`. Draft 6, written against `0.21.0` (`2fee56b`). Owner decisions recorded 2026-11-28: all four recommendations in *Open questions* accepted. Drafts 2–6 answer the first five reviews (see *Revision history*). Next: re-review, then owner approval.
+> Phase 4 of [harness configurability](product-harness-configurability.md) (area D). `upgrade` and `init.sh` walk each merge candidate on a terminal (keep, take, edit or defer) and advance the version once none is left. `upgrade` adds new config keys. A new `agentic-flow setup` chooses station CLIs and plan defaults through `roles set` and `config set`. Draft 7, written against `0.21.0` (`2fee56b`). Owner decisions recorded 2026-11-28: all four recommendations in *Open questions* accepted. Drafts 2–7 answer the first six reviews (see *Revision history*). Next: re-review, then owner approval.
 
 # Feature — Setup and upgrade wizards
 
@@ -200,10 +200,15 @@ agentic-flow setup                         # no flags but --help
   delegated commands: run with cwd = root, so roles, config and the probe resolve the
     project setup validated
   no terminal → print the command forms below, exit 2
+  scope (asked first): [p]roject (committed, default) | [o]perator (only when origin is a
+    github.com repo)
   stations: for executor, reviewer: offer the CLIs in {claude, codex, opencode} whose
     profile under config/stations/ exists and whose binary is on PATH, plus manual;
-    default = current assignment
-  scope: [p]roject (committed, default) | [o]perator (only when origin is a github.com repo)
+    default = that scope's row, else the effective assignment
+  override check, after the writes: for each station whose effective CLI (roles_load)
+    differs from the answer, print "operator override: <station> uses <cli>; remove it
+    with scripts/agentic-flow roles unset <station> --scope operator". The probe prompt
+    names the effective CLI per station
   plan keys: every plan-tier key in config/config-keys.tsv: summary, range, current value;
     empty keeps it; config set errors re-ask
   writes: roles set <station> <cli> --scope <scope> and config set <key> <value>,
@@ -330,6 +335,10 @@ None open. The owner accepted all four recommendations on 2026-11-28:
      upgrade to an older ref keeps both exceptions. Init writes its own literal
      (scenario 23).
   3. The interface says `--force` without a terminal still needs `--yes`.
+- **Draft 7 (2026-11-28)**, answering the sixth review: `setup` asks for the scope
+  first and defaults each station to that scope's row. After writing, it names any
+  operator override and the command that removes it, and the probe prompt names the
+  CLI it will actually launch (scenario 15).
 
 ---
 
@@ -409,7 +418,9 @@ into a helper that answers prompts in order.
     stages `.agentic-flow-roles`. Entering `9` for `review.max_bounces` is refused and
     re-asked, and `3` is written. Declining the probe runs no CLI. The printed commands,
     run without a terminal in a fresh copy, give byte-identical `.agentic-flow-roles` and
-    `.agentic-flow/config`.
+    `.agentic-flow/config`. With an operator row making `claude` the reviewer, choosing
+    `codex` at project scope stages the `codex` row. The effective reviewer stays
+    `claude`, the override line is printed, and the probe prompt names `claude`.
 16. **Setup without origin.** In a Git repo with no remote, operator scope is not
     offered. Choosing stations writes `.agentic-flow-roles` and stages it (checked with
     `git diff --cached --name-only`). The printed `roles set … --scope project` command
