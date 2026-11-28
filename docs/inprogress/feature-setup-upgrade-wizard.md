@@ -671,7 +671,7 @@ that reproduce them. Agents cannot run it. The release documents all three steps
 ## Status / Implementation status
 - **Evidence schema:** v2
 - **Tracking issue:** pending
-- **Approval:** pending
+- **Approval:** status=approved; by=wabkebab; at=2026-11-28; rev=8b80930685caf12ec6da5d140f1ec6f9b26e8a22
 - **Implementation head:** source=pr-head
 - **Implementation PR:** pending
 - **Verification evidence:** source=final-approval-run
