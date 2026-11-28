@@ -620,7 +620,7 @@ version advanced, and any upgrade adds missing config keys.
   and keep the first-export and changed-upstream cases offering a candidate.
 - Deleting a candidate without merging also counts as accepting its offer, as in
   `upgrade` today. Say so in `ADOPTION.md`; do not add a separate acceptance record.
-**Red-first:** `export` — scripts/tests/export.sh scripts/self-test.sh
+**Red-first:** `scripts/self-test.sh --only export` — scripts/tests/export.sh scripts/self-test.sh
 **Commit:** `Walk merge candidates during init and promote a merged adoption`
 
 ---
