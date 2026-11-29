@@ -32,6 +32,8 @@ budget_key() { # project root, SHA, red base, command plan, explicit overrides
 
 budget_overrun_dir() { # Refuse to inherit an enclosing repository from a fixture.
   local root=$1 top common
+  # Compare physical paths: a symlinked or slash-doubled root names the same repo.
+  root=$(cd "$root" 2>/dev/null && pwd -P) || return 1
   top=$(git -C "$root" rev-parse --show-toplevel 2>/dev/null) || return 1
   [ "$(cd "$top" && pwd -P)" = "$root" ] || return 1
   common=$(git -C "$root" rev-parse --path-format=absolute --git-common-dir) || return 1

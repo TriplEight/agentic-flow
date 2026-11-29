@@ -106,6 +106,9 @@ REGISTRY
     && grep -q $'\thooks\t9\t5\twarn\tlocal$' "$fixture/out"; }; then
     fail 'budget-mode: doctor omitted mode source or latest row'
   fi
+  ln -s "$fixture" "$TMP/budget-alias"
+  [ "$(budget_overrun_dir "$TMP/budget-alias/")" = "$(budget_overrun_dir "$fixture")" ] \
+    || fail 'budget-mode: overrun dir rejected a symlinked fixture root'
   for key in missing duplicate unknown malformed; do
     printf 'fixtures.fast\t1\nfixtures.full\t1\n' > "$fixture/config/test-budgets.tsv"
     case "$key" in
