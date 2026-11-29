@@ -502,7 +502,6 @@ fail	'interactive native denial was not reported'
 fail	'legacy diff did not report the available upgrade'
 fail	'legacy diff wrote to the adopter'
 fail	'legacy interactive upgrade did not complete'
-fail	'legacy interactive upgrade did not prompt exactly once'
 fail	'legacy upgrade did not enable Git hooks'
 fail	'legacy upgrade did not install the interactive Codex policy'
 fail	'legacy upgrade removed a custom hook'
@@ -1081,3 +1080,128 @@ uninstall_expect	--arg head "$initial_head" '.outcome == "head-moved" and .commi
 uninstall_expect	--arg undo "$undo_script" '.receipts_present | length >= 6 and any(.[]; .path == $undo and (.modified_utc | endswith("Z")))'
 fail	'apply did not call git rm exactly once'
 fail	'empty apply called git rm'
+assert_file	"$target/.agentic-flow-candidate-version"
+assert_file	"$target/.agentic-flow-installation"
+assert_file	"$target/.agentic-flow-stack-candidate"
+assert_file	"$target/.agentic-flow-version"
+assert_file	"$target/AGENTS.md.agentic-new"
+assert_file	"$target/CLAUDE.md.agentic-new"
+assert_file	"$target/scripts/doctor.sh.agentic-new"
+assert_file	.agentic-flow/config
+assert_file	.claude/settings.json.agentic-new
+assert_file	scripts/docs-index.sh.agentic-new
+assert_no_file	"$TARGET/.agentic-flow-candidate-version"
+assert_no_file	"$TARGET/CLAUDE.md.agentic-new"
+assert_no_file	"$path.agentic-new"
+assert_no_file	"$target/.agentic-flow-candidate-version"
+assert_no_file	"$target/.agentic-flow-installation"
+assert_no_file	"$target/.agentic-flow-stack-candidate"
+assert_no_file	"$target/.agentic-flow-version"
+assert_no_file	"$target/CLAUDE.md.agentic-new"
+fail	"init did not render the project name and Claude-only block in $path"
+fail	"init did not require a hand merge of $path"
+fail	"init modified guard registration $path"
+fail	"keep did not acknowledge $path"
+fail	"walk lost the installation record for $path"
+fail	'--yes showed the candidate menu'
+fail	'Claude-only promotion did not record its exclusions'
+fail	'Claude-only promotion recorded an excluded adapter'
+fail	'EOF did not leave the second candidate pending'
+fail	'config failure did not warn and continue'
+fail	'config initialization failure stopped the upgrade'
+fail	'could not acknowledge the merged CLI'
+fail	'could not seed the matching suffixed candidate'
+fail	'could not take the policy candidate'
+fail	'could not walk with pending guard registrations'
+fail	'defer and quit changed the offers, candidates or version'
+fail	'doctor did not accept the promoted adoption'
+fail	'doctor did not confirm the settled adoption'
+fail	'edit did not refresh the diff or keep the edited bytes'
+fail	'export did not offer changed upstream after acceptance'
+fail	'force could not use an older library'
+fail	'force prompted or failed to advance with active guards'
+fail	'force with an older ref changed guard registrations or stamped with pending activation'
+fail	'guard migration did not activate the policy taken in the same upgrade'
+fail	'init changed files whose candidates were deleted by hand'
+fail	'init did not promote the chosen stack'
+fail	'init did not reach the installation record write after keep'
+fail	'init did not render the review policy owner'
+fail	'init did not take the rendered stack candidates'
+fail	'init installation record omitted active payload paths'
+fail	'init keep changed existing contracts'
+fail	'init promotion left a merge candidate'
+fail	'init prompted for a hand-only guard registration'
+fail	'init showed or took a stale or unrendered guidance candidate'
+fail	'init succeeded despite a failed installation record write'
+fail	'initial upgrade of customized CLI failed'
+fail	'interactive init did not finish'
+fail	'interactive upgrade could not use an older library'
+fail	'interactive upgrade did not finish'
+fail	'keep changed local bytes'
+fail	'keep did not advance the installed version'
+fail	'keep retained an offer or a candidate ownership row'
+fail	'legacy --yes upgrade did not complete on a terminal'
+fail	'legacy --yes upgrade prompted after bridging'
+fail	'legacy interactive upgrade prompted after bridging'
+fail	'merged CLI could not walk the remaining candidates'
+fail	'non-interactive --yes upgrade failed'
+fail	'non-interactive init did not finish'
+fail	'non-terminal --force changed the project or omitted the confirmation error'
+fail	'non-terminal --force ran without --yes'
+fail	'older ref opened the candidate menu'
+fail	'pending upgrade omitted resolution guidance'
+fail	're-export lost the accepted hash for unchanged upstream'
+fail	'rerun lost the earlier keep'
+fail	'rerun offered an acknowledged path again'
+fail	'rerun offered the candidate already kept before EOF'
+fail	'take did not install the matching suffixed candidate and its mode'
+fail	'take or edit left candidates behind'
+fail	'terminal --yes --force failed'
+fail	'terminal --yes upgrade failed'
+fail	'terminal init --yes opened the walk'
+fail	'unwalkable candidate was prompted'
+fail	'unwalkable paths did not stay pending'
+fail	'upgrade after keep failed'
+fail	'upgrade after take failed'
+fail	'upgrade changed existing config lines or missed a key'
+fail	'upgrade did not classify the taken candidate as same and the edited one as kept'
+fail	'upgrade did not offer the customized CLI'
+fail	'upgrade did not write the config template'
+fail	'upgrade initialized config before taking the registry'
+fail	'upgrade reoffered an acknowledged candidate'
+fail	'walk prompted for a guard or changed it while activation was pending'
+assert_no_file	"$SETUP_PROBE_LOG"
+assert_no_file	"$target/.agentic-flow-roles"
+assert_no_file	.agentic-flow-roles
+fail	"setup policy omitted $setup_form"
+fail	'a non-GitHub origin blocked project roles'
+fail	'accepting defaults changed project settings'
+fail	'confirmed setup probe did not report its failure and replay command'
+fail	'init outside Git omitted the setup hint'
+fail	'interactive init did not complete setup after promoting the adoption'
+fail	'nested init omitted its setup hint'
+fail	'non-terminal init omitted the setup hint'
+fail	'non-terminal setup did not explain the scripted commands and exit 2'
+fail	'operator role write without an origin did not retain its diagnostic'
+fail	'project role replay failed without an origin'
+fail	'project setup failed with an operator override'
+fail	'roles hid a malformed GitHub origin'
+fail	'setup changed settings outside the CLI project'
+fail	'setup could not assign project stations without an origin'
+fail	'setup could not resolve its PATH symlink inside a separate Git project'
+fail	'setup did not default to the selected scope row'
+fail	'setup did not finish after correcting an invalid plan default'
+fail	'setup did not refuse a foreign or nested CLI before prompting'
+fail	'setup did not stage the project answer and show the effective operator override'
+fail	'setup did not use its own unstamped Git root for writes and replay'
+fail	'setup did not validate, write and stage the selected defaults'
+fail	'setup offered an absent CLI'
+fail	'setup offered operator scope without a GitHub origin'
+fail	'setup policy is missing from the rendered native rules'
+fail	'setup replay commands did not reproduce the same roles and config'
+fail	'setup without an origin did not stage project assignments'
+fail	'terminal init --yes omitted the setup hint'
+fail	'terminal init --yes opened setup'
+setup_refused	"$TMP/setup-project/scripts/agentic-flow"
+setup_refused	agentic-flow
+setup_refused	scripts/agentic-flow

@@ -75,3 +75,9 @@ agentic-flow uninstall
 rtk proxy scripts/agentic-flow uninstall --json
 rtk proxy ./scripts/agentic-flow uninstall
 rtk proxy agentic-flow uninstall
+scripts/agentic-flow setup
+./scripts/agentic-flow setup
+agentic-flow setup
+rtk proxy scripts/agentic-flow setup
+rtk proxy ./scripts/agentic-flow setup
+rtk proxy agentic-flow setup

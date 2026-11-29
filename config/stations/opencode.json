@@ -658,6 +658,66 @@
     },
     {
       "action": "shell",
+      "resource": "scripts/agentic-flow setup",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "scripts/agentic-flow setup *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "./scripts/agentic-flow setup",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "./scripts/agentic-flow setup *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "agentic-flow setup",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "agentic-flow setup *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "rtk proxy scripts/agentic-flow setup",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "rtk proxy scripts/agentic-flow setup *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "rtk proxy ./scripts/agentic-flow setup",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "rtk proxy ./scripts/agentic-flow setup *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "rtk proxy agentic-flow setup",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "rtk proxy agentic-flow setup *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
       "resource": "git-claude push",
       "effect": "deny"
     },

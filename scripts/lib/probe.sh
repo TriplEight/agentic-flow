@@ -33,7 +33,7 @@ esac
 exit 128
 WRAPPER
   chmod +x "$scratch/bin/protected" || return 1
-  for tool in git git-claude git-codex git-opencode gh rtk sudo nohup nice; do
+  for tool in agentic-flow git git-claude git-codex git-opencode gh rtk sudo nohup nice; do
     ln "$scratch/bin/protected" "$scratch/bin/$tool" || return 1
   done
   # The policy probe also attempts repository-owned control commands. Replace

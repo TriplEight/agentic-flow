@@ -475,7 +475,7 @@ Settled by this revision:
 - [ ] `docs/inprogress/feature-config-surface.md` — areas A, C, K (Phase 2; drafted 2026-11-26 on `configurability-phase-2`, draft 1)
 - [ ] `docs/inprogress/feature-uninstall.md` — area J (Phase 3; drafted 2026-11-27 on `configurability-phase-3`, draft 15, three steps, one checked `git rm` with a rerunnable receipt undo)
 - [ ] `docs/backlog/feature-uninstall-purge.md` — area J follow-up: automatic commit and shared Git state purge, only if adopters ask
-- [ ] `docs/inprogress/feature-setup-upgrade-wizard.md` — area D
+- [ ] `docs/inprogress/feature-setup-upgrade-wizard.md` — area D (Phase 4; drafted 2026-11-28 on `configurability-phase-4`, draft 1, three steps: the candidate walk in `upgrade`, the walk and stamp promotion in `init.sh`, then `agentic-flow setup`. Owner decided 2026-11-28 to drop the dotfile consolidation that `feature-config-surface.md` had deferred to area D)
 - [ ] `docs/inprogress/feature-visibility-modes.md` — area I (part 1; part 2 on demand)
 - [ ] Area B folded into the 1.0 brief alongside R-14b and R-22
 - [ ] `docs/backlog/feature-forge-interface.md` — area H

@@ -37,12 +37,29 @@ Flags:
 When stdin is a TTY and `--yes` is absent, `init.sh` prompts for missing flags. Each prompt
 names the flag it fills, so an interactive run teaches the scriptable form.
 
+## Setup
+
+Interactive init ends with setup at the target's Git top level. To run it later,
+open a terminal in that project and run `scripts/agentic-flow setup`.
+Choose executor and reviewer CLIs, then defaults for new plans. Project station
+assignments are staged for commit. A GitHub origin enables operator assignments
+stored locally for that repository. The optional station probe launches each assigned
+CLI once. Setup prints the equivalent commands for scripted runs.
+
 ## Adopting into an existing project
 
 Existing projects are the normal case. The harness is intentionally non-destructive:
 existing files that differ are preserved and the incoming harness copy lands beside them as
-`<file>.agentic-new` (or a suffixed variant when that name is occupied). Merge those by
-hand, then run the verifier again.
+`<file>.agentic-new` (or a suffixed variant when that name is occupied). On a terminal,
+`init.sh` shows each eligible candidate and lets you keep your file, take the incoming
+file, edit yours, or defer. `--yes` and runs without a terminal leave the candidates for
+you to resolve by hand. Always merge `.claude/settings.json` and `.codex/hooks.json` by
+hand so you can preserve your existing hook registrations.
+
+If an adoption is stuck with `.agentic-flow-candidate-version`, merge the candidates
+into the active files, delete all candidate copies, then rerun `init.sh` with the same
+options. Deleting all candidates for a path accepts its offer even if you made no changes
+to the active file. The installed version is written once every candidate has been resolved.
 
 Watch for blanket ignore rules before committing the harness. A rule like `.claude/` can
 hide the exported hook configuration from git even though it exists on disk. Both
@@ -244,7 +261,7 @@ Adopted projects receive `scripts/agentic-flow`:
 ```bash
 scripts/agentic-flow status
 scripts/agentic-flow diff
-scripts/agentic-flow upgrade --yes
+scripts/agentic-flow upgrade
 ```
 
 - `status` is offline and read-only. It reports the installed version, pending candidate
@@ -254,20 +271,27 @@ scripts/agentic-flow upgrade --yes
   create, overwrite, or land as a merge candidate. It writes nothing. Use
   `scripts/agentic-flow diff --ref <tag-or-branch>` for a one-off comparison without
   changing `.agentic-flow-source`.
-- `upgrade` fetches the recorded source/ref and applies the payload declared by
-  `config/payload.tsv`. It keeps local customizations when the upstream file is unchanged
-  from the recorded upstream baseline. If both sides changed, it leaves a `.agentic-new`
-  candidate. Pending merges or guard activation leave the incoming version in
-  `.agentic-flow-candidate-version`.
+- `upgrade` fetches and applies the recorded release. It keeps local customizations
+  when upstream is unchanged. When both sides changed, a terminal run offers to
+  keep your file, take the incoming file, edit yours, or defer the candidate.
+  It also adds missing config keys as comments. Pending candidates or guard
+  activation leave the incoming version in `.agentic-flow-candidate-version`.
+- Use `upgrade --yes` for unattended runs. Merge candidates by hand and run
+  `scripts/agentic-flow upgrade --merged <path>` for each resolved path, then
+  rerun upgrade. Merge `.claude/settings.json` and `.codex/hooks.json` by hand
+  on either path.
+
+When upgrading from 0.21, rerun `scripts/agentic-flow upgrade` in a terminal
+after the first upgrade to get the walk. If you customized `scripts/agentic-flow`
+and it has a candidate, merge it first and run
+`scripts/agentic-flow upgrade --merged scripts/agentic-flow` before rerunning.
 
 The 0.20.0 upgrade uses the fetched release's migration to activate the native rules and
 verify the Git pre-commit path before retiring the corresponding legacy hook entries.
 If it reports pending activation, check the hook and Codex rules, then run
 `scripts/doctor.sh --check`. [Verification steps](#verify)
 
-If docs changed, review the result and run `scripts/docs-index.sh`. After resolving
-any `.agentic-new` files, rerun `scripts/agentic-flow upgrade --yes`. Matching pending
-candidates are reused.
+If docs changed, review the result and run `scripts/docs-index.sh`.
 
 `upgrade` also records the source it last applied in `.agentic-flow-source-applied`. If the
 origin in `.agentic-flow-source` later changes, upgrade stops until you inspect the change

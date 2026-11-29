@@ -9,7 +9,7 @@ manifest="$root/config/payload.tsv"
 shell_sources() {
   local source destination scope _merge disposition file rel excluded adopted=false
   if [ -f "$root/.agentic-flow-installation" ]; then
-    # shellcheck disable=SC1091 # Installed library is resolved from the project root.
+    # shellcheck source=/dev/null # The installed library is linted as its own inventory entry.
     . "$root/scripts/lib/payload-apply.sh"
     payload_resolve_installation "$root" "$manifest"
     printf '%s\n' "${PAYLOAD_STATE_FILES[@]}"
@@ -17,7 +17,7 @@ shell_sources() {
   fi
   if [ ! -f "$root/scripts/export.sh" ]; then
     adopted=true
-    # shellcheck disable=SC1091 # Installed library is resolved from the project root.
+    # shellcheck source=/dev/null # The installed library is linted as its own inventory entry.
     . "$root/scripts/lib/payload-apply.sh"
     payload_resolve_installation "$root" "$manifest" "${PAYLOAD_EXCLUDED_SCOPES:-}"
   fi
@@ -75,7 +75,7 @@ case "${1:---list}" in
     case "${2:-}" in core|claude|codex|opencode|ci|docs) ;; *)
       echo 'shell inventory: unknown scope' >&2; exit 2 ;;
     esac
-    # shellcheck disable=SC1091 # Installed library is resolved from the project root.
+    # shellcheck source=/dev/null # The installed library is linted as its own inventory entry.
     . "$root/scripts/lib/payload-apply.sh"
     payload_resolve_installation "$root" "$manifest"
     if payload_has_word "$2" "$PAYLOAD_ACTIVE_SCOPES"; then

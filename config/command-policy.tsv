@@ -64,6 +64,12 @@ agentic-flow uninstall	deny	the human uninstalls
 rtk proxy scripts/agentic-flow uninstall	deny	the human uninstalls
 rtk proxy ./scripts/agentic-flow uninstall	deny	the human uninstalls
 rtk proxy agentic-flow uninstall	deny	the human uninstalls
+scripts/agentic-flow setup	deny	the human chooses setup defaults
+./scripts/agentic-flow setup	deny	the human chooses setup defaults
+agentic-flow setup	deny	the human chooses setup defaults
+rtk proxy scripts/agentic-flow setup	deny	the human chooses setup defaults
+rtk proxy ./scripts/agentic-flow setup	deny	the human chooses setup defaults
+rtk proxy agentic-flow setup	deny	the human chooses setup defaults
 git-claude push	deny	the human pushes
 git-claude add -A	deny	stage files by name
 git-claude add .	deny	stage files by name

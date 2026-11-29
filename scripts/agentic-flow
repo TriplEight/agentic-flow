@@ -16,6 +16,7 @@ usage:
   agentic-flow packet <issue> --station executor|reviewer [--json]
   agentic-flow verify-step <sha> [--doc <doc> --step <id>] [--red-base <sha>] [--force] [--json]
   agentic-flow brief <doc> <step-id> [--at <sha>] [--analysis]
+  agentic-flow setup
   agentic-flow roles [--json] | set <station> <cli> [options] | unset|manual <station> [--scope operator|project]
   agentic-flow config [list] [--json] | get <key> | explain <key> | pin
   agentic-flow config set <key> <value> [--scope project|operator]
@@ -76,14 +77,14 @@ check_project_owned_state() {
 find_root() {
   # Unlike doctor.sh, this walks from PWD so the CLI works when symlinked onto PATH.
   # The nearest stamp owns the subtree, preserving monorepo harness boundaries.
-  local dir
+  local dir stop=${1:-/}
   dir=$(pwd -P)
   while :; do
     if [ -f "$dir/.agentic-flow-version" ]; then
       printf '%s\n' "$dir"
       return 0
     fi
-    [ "$dir" = / ] && return 1
+    if [ "$dir" = "$stop" ] || [ "$dir" = / ]; then return 1; fi
     dir=$(dirname "$dir")
   done
 }
@@ -303,6 +304,7 @@ cleanup_fetch() {
 upgrade_cmd() {
   local yes=false force=false override_ref="" root installed origin ref last_origin source available
   local bridged_from='' confirmed=false bridged=false migrate=false guards_pending=false merged_path=''
+  local walk_available=false
   # shellcheck disable=SC2034 # The sourced payload library checks the entry protocol.
   local PAYLOAD_ENTRY=2
   local created=0 same=0 kept=0 merge=0 overwritten=0 candidate_created=0 candidate_reused=0
@@ -359,6 +361,7 @@ upgrade_cmd() {
   fi
   source="$FETCHED_SOURCE"
   load_payload_lib "$source"
+  if declare -F payload_walk_candidates >/dev/null; then walk_available=true; fi
   # An older ref still needs to preserve ownership evidence for this apply.
   if ! declare -F payload_ownership_load >/dev/null; then
     load_local_upstream_lib "$root"
@@ -386,6 +389,7 @@ upgrade_cmd() {
   echo "mode: $([ "$force" = true ] && echo FORCE-overwrite || echo non-destructive)"
   echo
 
+  local -a hand_only=(.claude/settings.json .codex/hooks.json)
   i=0
   while [ "$i" -lt "${#FILES[@]}" ]; do
     rel="${FILES[$i]}"
@@ -399,7 +403,7 @@ upgrade_cmd() {
       # Existing registrations must survive a failed policy activation, even
       # when the caller force-overwrites the rest of the payload.
       if [ "$migrate" = true ]; then
-        case "$dest" in .claude/settings.json|.codex/hooks.json) apply_mode=apply ;; esac
+        case "$dest" in "${hand_only[0]}"|"${hand_only[1]}") apply_mode=apply ;; esac
       fi
     fi
     payload_apply_entry "$s" "$d" "$apply_mode" >/dev/null
@@ -420,7 +424,7 @@ upgrade_cmd() {
         else
           candidate_reused=$((candidate_reused + 1))
         fi
-        echo "  exists →    ${PAYLOAD_RESULT_PATH#"$root"/}   ($PAYLOAD_RESULT_CANDIDATE_ACTION — merge by hand)"
+        echo "  exists →    ${PAYLOAD_RESULT_PATH#"$root"/}   ($PAYLOAD_RESULT_CANDIDATE_ACTION)"
         merge=$((merge + 1))
         ;;
       create)
@@ -431,13 +435,28 @@ upgrade_cmd() {
 
   payload_upstream_write "$root"
 
+  pending_count="$merge"
+  if [ -t 0 ] && [ "$yes" = false ] && [ "$force" = false ] && [ "$confirmed" = false ] &&
+    [ "$walk_available" = true ]; then
+    payload_walk_candidates "$root" "${hand_only[@]}"
+    # The apply counts predate the walk. Use the remaining candidates on disk below.
+    pending_count=0
+  fi
+
+  if ! (
+    # shellcheck disable=SC1091 # Read the config library and registry installed in the project.
+    [ -f "$root/scripts/lib/config.sh" ] && . "$root/scripts/lib/config.sh" &&
+      config_cmd "$root" init --missing
+  ); then
+    echo 'warning: could not initialize missing config keys' >&2
+  fi
+
   if [ "$migrate" = true ]; then
     # shellcheck disable=SC1091 # Use the fetched upgrade implementation.
     . "$source/scripts/lib/guard-migration.sh"
     migrate_guards "$source" "$root" "$PAYLOAD_ACTIVE_SCOPES" || guards_pending=true
   fi
 
-  pending_count="$merge"
   if [ "$force" = false ] && find "$root" -type f -name '*.agentic-new*' -print -quit 2>/dev/null | grep -q .; then
     pending_count=1
   fi
@@ -457,7 +476,7 @@ upgrade_cmd() {
   fi
 
   echo
-  echo "Summary: $created created, $overwritten overwritten, $merge to-merge, $same already up to date, $kept kept."
+  echo "Summary: $created created, $overwritten overwritten, $merge offered for merge, $same already up to date, $kept kept."
   if [ "$merge" -gt 0 ]; then
     echo "         $candidate_created merge candidate(s) created, $candidate_reused already pending."
   fi
@@ -467,8 +486,8 @@ upgrade_cmd() {
   if [ "$pending_count" -gt 0 ] && [ "$force" = false ]; then
     echo
     echo "⚠ $pending_count file(s) already existed and differ — installed version was not advanced."
-    echo "  Review the merge candidates, merge them into the active files, then upgrade again:"
-    echo "    find \"$root\" -name '*.agentic-new*'"
+    echo '  Rerun scripts/agentic-flow upgrade in a terminal to walk the candidates.'
+    echo '  To merge by hand, use scripts/agentic-flow upgrade --merged <path> after each merge.'
   fi
 }
 
@@ -635,6 +654,13 @@ subcommand="${1:-}"
       # shellcheck disable=SC1091 # Installed alongside the CLI.
       . "$(dirname "$0")/lib/brief.sh"
       brief_cmd "$@" ;;
+    setup)
+      shift
+      setup_entry=$(perl -MCwd=abs_path -e 'print abs_path($ARGV[0]) // ""' "$0")
+      [ -n "$setup_entry" ] || die 'cannot resolve the setup command path'
+      # shellcheck disable=SC1091 # Installed alongside the resolved CLI.
+      . "$(dirname "$setup_entry")/lib/setup.sh"
+      setup_cmd "$setup_entry" "$@" ;;
     roles)
       shift
       # shellcheck disable=SC1091
@@ -644,7 +670,7 @@ subcommand="${1:-}"
       shift
       # shellcheck disable=SC1091
       . "$(dirname "$0")/lib/config.sh"
-      config_root=$(find_root) || config_root=$(git rev-parse --show-toplevel) || exit 2
+      config_root=$(roles_settings_root) || exit 2
       config_cmd "$config_root" "$@" ;;
     run)
       shift

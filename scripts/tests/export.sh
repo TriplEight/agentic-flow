@@ -343,6 +343,229 @@ DOCTOR_SESSION
     && fail "env-scope doctor passed on stripped PATH without env tools"
   grep -q "scope: env" "$TMP/doctor-env-stripped.out" \
     || fail "env-scope doctor did not print its active scope"
+  # shellcheck disable=SC2015 # Each conjunction is a single test assertion.
+  init_walk_scenarios() (
+    local target log="$TMP/init-walk.log" path accepted resumed_target
+    local claude=$'Merge candidate: CLAUDE.md\r\n' makefile=$'Merge candidate: Makefile\r\n'
+    local agents=$'Merge candidate: AGENTS.md\r\n' ci=$'Merge candidate: templates/ci/ci.yml\r\n'
+    local policy=$'Merge candidate: .agentic-flow-review-policy\r\n'
+    local menu='[k]eep mine' claude_only='Claude-only mode'
+    local setup_scope='Station assignment scope' setup_hint='run scripts/agentic-flow setup in a terminal'
+    local -a init_args
+
+    # Reserve time for the export, candidate walk, adoption report and setup in one PTY.
+    export AGENTIC_SELFTEST=1 PTY_ANSWER_TIMEOUT=90
+
+    init_fixture() {
+      target="$TMP/init-$1"
+      mkdir -p "$target"
+      target=$(cd "$target" && pwd -P)
+      git -C "$target" init -q
+      init_args=("$SOURCE_FIXTURE/scripts/init.sh" "$target" --owner-login wabkebab --name walk-proj --stack node)
+    }
+    init_terminal() {
+      pty_answers env "PATH=$STRIPPED_PATH" "${init_args[@]}" "$@" > "$log" 2>&1 \
+        || { cat "$log" >&2; fail 'interactive init did not finish'; }
+    }
+    init_yes() {
+      PATH="$STRIPPED_PATH" "${init_args[@]}" --yes > "$log" 2>&1 \
+        || { cat "$log" >&2; fail 'non-interactive init did not finish'; }
+    }
+    init_pending() {
+      assert_file "$target/.agentic-flow-candidate-version"
+      assert_no_file "$target/.agentic-flow-version"
+      assert_no_file "$target/.agentic-flow-installation"
+    }
+    init_promoted() {
+      assert_file "$target/.agentic-flow-version"
+      assert_file "$target/.agentic-flow-installation"
+      assert_no_file "$target/.agentic-flow-candidate-version"
+      assert_no_file "$target/.agentic-flow-stack-candidate"
+      grep -Fxq node "$target/.agentic-flow-stack" || fail 'init did not promote the chosen stack'
+      [ -z "$(find "$target" -type f -name '*.agentic-new*' -print -quit)" ] \
+        || fail 'init promotion left a merge candidate'
+    }
+
+    # A failed installation-record write after the last keep must leave the version pending.
+    init_fixture record-failure
+    init_args+=(--claude-only)
+    printf '# Local guidance\n' > "$target/CLAUDE.md"
+    mkdir "$TMP/init-record-fail-bin"
+    cat > "$TMP/init-record-fail-bin/mktemp" <<'SH'
+#!/usr/bin/env bash
+case "$1" in
+  "$INIT_RECORD_FAIL_ROOT"/.agentic-flow-installation.*)
+    echo 'fixture: installation record destination is unwritable' >&2
+    exit 1 ;;
+esac
+exec "$INIT_RECORD_MKTEMP" "$@"
+SH
+    chmod +x "$TMP/init-record-fail-bin/mktemp"
+    if pty_answers env "INIT_RECORD_MKTEMP=$(command -v mktemp)" "INIT_RECORD_FAIL_ROOT=$target" \
+      "PATH=$TMP/init-record-fail-bin:$STRIPPED_PATH" "${init_args[@]}" \
+      -- "$claude" k > "$log" 2>&1; then
+      fail 'init succeeded despite a failed installation record write'
+    fi
+    grep -Fq 'fixture: installation record destination is unwritable' "$log" \
+      || { tail -n 30 "$log" >&2; fail 'init did not reach the installation record write after keep'; }
+    init_pending
+    assert_no_file "$target/CLAUDE.md.agentic-new"
+
+    init_fixture keep
+    printf '# Local guidance\n' > "$target/CLAUDE.md"
+    cat "$SOURCE_FIXTURE/templates/harness/Makefile" > "$target/Makefile"
+    "$SOURCE_FIXTURE/scripts/render-stack-profile.sh" node "$target/Makefile"
+    kept_makefile_sum=$(cksum < "$target/Makefile")
+    init_terminal -- "$claude_only" n "$claude" k "$makefile" k "$setup_scope" '' \
+      'executor CLI (' manual 'reviewer CLI (' manual 'review.max_bounces —' '' \
+      'review.block_at —' '' 'andon.station-infrastructure —' '' 'Run the station probes now?' n
+    init_promoted
+    grep -Fq 'Equivalent commands (run from' "$log" &&
+      git -C "$target" show :.agentic-flow-roles | grep -Fq $'reviewer\tmanual\t' ||
+      fail 'interactive init did not complete setup after promoting the adoption'
+    grep -Fxq '# Local guidance' "$target/CLAUDE.md" &&
+      [ "$(cksum < "$target/Makefile")" = "$kept_makefile_sum" ] || fail 'init keep changed existing contracts'
+    (
+      # shellcheck disable=SC1091 # Use the manifest's expanded destinations.
+      . "$SOURCE_FIXTURE/scripts/lib/payload-apply.sh"
+      payload_destination_files "$SOURCE_FIXTURE" | LC_ALL=C sort
+    ) > "$TMP/init-expected-paths"
+    sed -n 's/^file=[^ ]*  //p' "$target/.agentic-flow-installation" | LC_ALL=C sort \
+      | cmp -s - "$TMP/init-expected-paths" || fail 'init installation record omitted active payload paths'
+    (cd "$target" && scripts/doctor.sh --check --scope repo --skip-make-check) \
+      > "$log" 2>&1 || { cat "$log" >&2; fail 'doctor did not accept the promoted adoption'; }
+    grep -Fq 'no unresolved scaffold merge candidates' "$log" \
+      || fail 'doctor did not confirm the settled adoption'
+
+    # Defer all rendered paths, then take the current offers on a Claude-only rerun.
+    init_fixture render-resume
+    init_args+=(--claude-only)
+    mkdir -p "$target/templates/ci"
+    for path in CLAUDE.md AGENTS.md Makefile templates/ci/ci.yml; do
+      printf '# Local %s\n' "$path" > "$target/$path"
+    done
+    printf 'owner=other-owner\n' > "$target/.agentic-flow-review-policy"
+    init_terminal -- "$policy" d "$agents" d "$claude" d "$makefile" d "$ci" d "$setup_scope" $'\004'
+    init_pending
+    assert_file "$target/.agentic-flow-stack-candidate"
+    printf '# Stale candidate\n' >> "$target/CLAUDE.md.agentic-new"
+    init_terminal -- "$policy" t "$agents" t "$claude" t "$makefile" t "$ci" t "$setup_scope" $'\004'
+    init_promoted
+    if grep -Eq "$TOKEN_RE|Stale candidate" "$target/CLAUDE.md" "$target/AGENTS.md" "$log"; then
+      fail 'init showed or took a stale or unrendered guidance candidate'
+    fi
+    for path in CLAUDE.md AGENTS.md; do
+      grep -Fq "— walk-proj" "$target/$path" &&
+        grep -Fq 'This project opts out of the default two-agent split' "$target/$path" \
+        || fail "init did not render the project name and Claude-only block in $path"
+    done
+    cat "$SOURCE_FIXTURE/templates/harness/Makefile" > "$TMP/init-expected-makefile"
+    cat "$SOURCE_FIXTURE/templates/ci/ci.yml" > "$TMP/init-expected-ci"
+    "$SOURCE_FIXTURE/scripts/render-stack-profile.sh" node "$TMP/init-expected-makefile" --ci "$TMP/init-expected-ci"
+    cmp -s "$TMP/init-expected-makefile" "$target/Makefile" &&
+      cmp -s "$TMP/init-expected-ci" "$target/templates/ci/ci.yml" \
+      || fail 'init did not take the rendered stack candidates'
+    grep -Fxq 'owner=wabkebab' "$target/.agentic-flow-review-policy" &&
+      grep -Fxq 'reviewer=wabkebab' "$target/.agentic-flow-review-policy" \
+      || fail 'init did not render the review policy owner'
+    printf 'codex\nopencode\n' | cmp -s - "$target/.agentic-flow-scopes-excluded" \
+      || fail 'Claude-only promotion did not record its exclusions'
+    if grep -Eq '^scope=(codex|opencode)$|  \.(codex|opencode)/|  \.agents/skills/(create-tags|plan-to-issues)/' \
+      "$target/.agentic-flow-installation"; then
+      fail 'Claude-only promotion recorded an excluded adapter'
+    fi
+
+    init_fixture mixed
+    printf '# Local guidance\n' > "$target/CLAUDE.md"
+    printf '# Local recipes\n' > "$target/Makefile"
+    init_terminal -- "$claude_only" n "$claude" k "$makefile" d "$setup_scope" $'\004'
+    init_pending
+    accepted=$(grep -E '^accepted=.+  CLAUDE.md$' "$target/.agentic-flow-upstream")
+    init_terminal -- "$claude_only" n "$makefile" t "$setup_scope" $'\004'
+    init_promoted
+    grep -Fxq "$accepted" "$target/.agentic-flow-upstream" || fail 'rerun lost the earlier keep'
+    if grep -Eq 'Merge candidate: CLAUDE.md' "$log" ||
+      grep -Eq '^offered=.+  CLAUDE.md$' "$target/.agentic-flow-upstream"; then
+      fail 'rerun offered an acknowledged path again'
+    fi
+
+    init_fixture stuck
+    printf '# Local guidance\n' > "$target/CLAUDE.md"
+    printf '# Local agents\n' > "$target/AGENTS.md"
+    "$SOURCE_FIXTURE/scripts/export.sh" "$target" > "$log"
+    init_pending
+    assert_file "$target/CLAUDE.md.agentic-new"
+    assert_file "$target/AGENTS.md.agentic-new"
+    printf '# Merged guidance\n' >> "$target/CLAUDE.md"
+    # A previous run may have a pending profile even if the target needs a fresh Makefile.
+    printf 'generic\n' > "$target/.agentic-flow-stack-candidate"
+    rm "$target/Makefile"
+    rm "$target/CLAUDE.md.agentic-new" "$target/AGENTS.md.agentic-new"
+    init_yes
+    init_promoted
+    grep -Fq "$setup_hint" "$log" || fail 'non-terminal init omitted the setup hint'
+    grep -Fxq '# Merged guidance' "$target/CLAUDE.md" &&
+      grep -Fxq '# Local agents' "$target/AGENTS.md" \
+      || fail 'init changed files whose candidates were deleted by hand'
+    cat "$SOURCE_FIXTURE/templates/harness/CLAUDE.md" > "$TMP/init-upstream-original"
+    printf '# Changed upstream guidance\n' >> "$SOURCE_FIXTURE/templates/harness/CLAUDE.md"
+    for resumed_target in "$target" "$TMP/init-mixed"; do
+      "$SOURCE_FIXTURE/scripts/export.sh" "$resumed_target" > "$log"
+      grep -Fxq '# Changed upstream guidance' "$resumed_target/CLAUDE.md.agentic-new" \
+        || fail 'export did not offer changed upstream after acceptance'
+    done
+    cat "$TMP/init-upstream-original" > "$SOURCE_FIXTURE/templates/harness/CLAUDE.md"
+
+    init_fixture interrupted-take
+    mkdir -p "$target/scripts"
+    printf '#!/usr/bin/env bash\n# Local doctor\n' > "$target/scripts/doctor.sh"
+    chmod +x "$target/scripts/doctor.sh"
+    init_terminal --yes --
+    init_pending
+    if grep -Fq "$menu" "$log"; then fail 'terminal init --yes opened the walk'; fi
+    if grep -Fq "$setup_scope" "$log"; then fail 'terminal init --yes opened setup'; fi
+    grep -Fq "$setup_hint" "$log" || fail 'terminal init --yes omitted the setup hint'
+    cat "$target/scripts/doctor.sh.agentic-new" > "$target/scripts/doctor.sh"
+    init_yes
+    init_pending
+    assert_file "$target/scripts/doctor.sh.agentic-new"
+    init_terminal -- "$claude_only" n 'Merge candidate: scripts/doctor.sh' k "$setup_scope" $'\004'
+    init_promoted
+
+    init_fixture guard-files
+    mkdir -p "$target/.claude" "$target/.codex"
+    printf '{}\n' > "$target/.claude/settings.json"
+    printf '{}\n' > "$target/.codex/hooks.json"
+    init_terminal -- "$claude_only" n "$setup_scope" $'\004'
+    init_pending
+    for path in .claude/settings.json .codex/hooks.json; do
+      grep -Fq "merge by hand: $path" "$log" || fail "init did not require a hand merge of $path"
+      printf '{}\n' | cmp -s - "$target/$path" || fail "init modified guard registration $path"
+      cat "$target/$path.agentic-new" > "$target/$path"
+      rm "$target/$path.agentic-new"
+    done
+    if grep -Fq "$menu" "$log"; then fail 'init prompted for a hand-only guard registration'; fi
+    init_terminal -- "$claude_only" n "$setup_scope" $'\004'
+    init_promoted
+
+    target="$TMP/init-outside-git"
+    init_args=("$SOURCE_FIXTURE/scripts/init.sh" "$target" --owner-login wabkebab --name walk-proj --stack node)
+    init_terminal -- "$claude_only" n 'Initialize git repo' n
+    grep -Fq "After git init and adding a GitHub origin, $setup_hint" "$log" ||
+      fail 'init outside Git omitted the setup hint'
+    assert_no_file "$target/.agentic-flow-roles"
+
+    init_fixture nested-parent
+    target="$target/child"
+    init_args=("$SOURCE_FIXTURE/scripts/init.sh" "$target" --owner-login wabkebab --name walk-proj --stack node)
+    mkdir "$target"
+    init_terminal -- "$claude_only" n
+    grep -Fq 'setup supports only a Git top-level adoption; use roles set and config set' "$log" ||
+      fail 'nested init omitted its setup hint'
+    assert_no_file "$target/.agentic-flow-roles"
+  )
+  init_walk_scenarios
+
   DOC_LEAK_SENTINEL="$SOURCE_FIXTURE/docs/inprogress/self-test-export-leak.md"
   TARGET="$TMP/target"
   printf '%s\n' "# self-test export leak sentinel" > "$DOC_LEAK_SENTINEL"
@@ -487,16 +710,24 @@ SH
 
   printf '%s\n' "# local edits" >> "$TARGET/CLAUDE.md"
   printf 'origin https://example.invalid/fork.git\nref v1.2.3\n' > "$TARGET/.agentic-flow-source"
+  "$SOURCE_FIXTURE/scripts/export.sh" "$TARGET" >/dev/null
+  assert_no_file "$TARGET/CLAUDE.md.agentic-new"
+  assert_no_file "$TARGET/.agentic-flow-candidate-version"
+  grep -Fxq "accepted=$exported_claude  CLAUDE.md" "$TARGET/.agentic-flow-upstream" \
+    || fail 're-export lost the accepted hash for unchanged upstream'
+
   # Simulate an older installed scaffold so a conflict can prove that invoking a newer
   # exporter does not falsely promote the active version.
   printf '%s\n' older-source > "$TARGET/.agentic-flow-version"
+  printf '%s\n' "# first candidate content" >> "$SOURCE_FIXTURE/templates/harness/CLAUDE.md"
+  offered_claude=$(shasum -a 256 "$SOURCE_FIXTURE/templates/harness/CLAUDE.md" | cut -d ' ' -f 1)
   "$SOURCE_FIXTURE/scripts/export.sh" "$TARGET" >/dev/null
   assert_file "$TARGET/CLAUDE.md.agentic-new"
-  grep -Fxq "offered=$exported_claude  CLAUDE.md" "$TARGET/.agentic-flow-upstream" \
+  grep -Fxq "offered=$offered_claude  CLAUDE.md" "$TARGET/.agentic-flow-upstream" \
     || fail 'export did not record the candidate upstream hash'
   if ! grep -Fxq 'origin=export' "$ownership" ||
     ! grep -Fxq "created=$exported_claude  CLAUDE.md" "$ownership" ||
-    ! grep -Fxq "candidate=$exported_claude  CLAUDE.md.agentic-new" "$ownership"; then
+    ! grep -Fxq "candidate=$offered_claude  CLAUDE.md.agentic-new" "$ownership"; then
     fail 'pending export did not retain ownership and record its new candidate'
   fi
   grep -q "# local edits" "$TARGET/CLAUDE.md" || fail "export clobbered an existing file"

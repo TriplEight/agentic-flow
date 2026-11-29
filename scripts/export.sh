@@ -15,7 +15,8 @@
 # Default mode never overwrites: a file that already exists in the target and differs is
 # written next to it as `<file>.agentic-new` so you can diff and MERGE (important for a
 # CLAUDE.md / Makefile / settings.json the target has already filled in). Identical files
-# are skipped. Use --force to overwrite (it will clobber filled-in recipes — be sure).
+# and local copies whose upstream has already been accepted are skipped. Use --force
+# to overwrite (it will clobber filled-in recipes — be sure).
 set -euo pipefail
 
 SRC=$(cd "$(dirname "$0")/.." && pwd -P)
@@ -31,7 +32,7 @@ for arg in "$@"; do
     # Repeatable. `=` form because this loop does not shift.
     --exclude-scope=*)
       PAYLOAD_EXCLUDED_SCOPES="${PAYLOAD_EXCLUDED_SCOPES:-} ${arg#*=}" ;;
-    -h|--help)    sed -n '2,18p' "$0"; exit 0 ;;
+    -h|--help)    sed -n '2,19p' "$0"; exit 0 ;;
     -*)           echo "unknown flag: $arg" >&2; exit 2 ;;
     *)            DST="$arg" ;;
   esac
@@ -98,7 +99,7 @@ PAYLOAD_FORCE="$FORCE"
 PAYLOAD_DST_ROOT="$DST"
 source_origin=$(git -C "$SRC" remote get-url origin 2>/dev/null || true)
 source_ref=${AGENTIC_FLOW_SOURCE_REF:-main}
-created=0; overwritten=0; merge=0; same=0; candidate_created=0; candidate_reused=0
+created=0; overwritten=0; merge=0; same=0; kept=0; candidate_created=0; candidate_reused=0
 i=0
 while [ "$i" -lt "${#FILES[@]}" ]; do
   rel="${FILES[$i]}"
@@ -112,6 +113,9 @@ while [ "$i" -lt "${#FILES[@]}" ]; do
   case "$classification" in
     same)
       same=$((same + 1))
+      ;;
+    kept)
+      kept=$((kept + 1))
       ;;
     overwrite)
       echo "  overwrite   $dest"; overwritten=$((overwritten + 1))
@@ -154,7 +158,7 @@ else
 fi
 
 echo
-echo "Summary: $created created, $overwritten overwritten, $merge to-merge, $same already up to date."
+echo "Summary: $created created, $overwritten overwritten, $merge to-merge, $same already up to date, $kept local copies kept."
 if [ "$merge" -gt 0 ]; then
   echo "         $candidate_created merge candidate(s) created, $candidate_reused already pending."
 fi
@@ -167,20 +171,25 @@ if [ "$DRY" = false ] && [ -x "$DST/scripts/docs-index.sh" ]; then
     echo "Note: run scripts/docs-index.sh in the target once docs/README.md has the markers."
   fi
 fi
-if [ "$DRY" = false ] && { [ "$FORCE" = true ] || [ "$merge" -eq 0 ]; }; then
+pending=$merge
+if [ "$FORCE" = false ] && [ -d "$DST" ]; then
+  candidate=$(find "$DST" -type f -name '*.agentic-new*' -print -quit)
+  if [ -n "$candidate" ]; then pending=$((pending + 1)); fi
+fi
+if [ "$DRY" = false ] && { [ "$FORCE" = true ] || [ "$pending" -eq 0 ]; }; then
   payload_write_installation "$DST" "$MANIFEST"
 fi
-payload_stamp_version "$SRC" "$DST" "$merge"
-if [ "$FORCE" = true ] || [ "$merge" -eq 0 ]; then
+payload_stamp_version "$SRC" "$DST" "$pending"
+if [ "$FORCE" = true ] || [ "$pending" -eq 0 ]; then
   echo "  installed   .agentic-flow-version ($version)"
 else
   echo "  pending     .agentic-flow-candidate-version ($version)"
 fi
 
-if [ "$merge" -gt 0 ]; then
+if [ "$pending" -gt 0 ]; then
   echo
-  echo "⚠ $merge file(s) already existed and differ — installed version was not advanced."
-  echo "  Review the merge candidates, merge them into the active files, then export again:"
+  echo "⚠ Merge candidates remain. The installed version was not advanced."
+  echo "  Merge the candidates into the active files, delete the candidates, then export again:"
   echo "    find \"$DST\" -name '*.agentic-new*'"
 fi
 
