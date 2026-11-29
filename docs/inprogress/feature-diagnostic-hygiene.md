@@ -2,15 +2,16 @@
 > **Type:** Feature · **Status:** 🟦 Proposal
 > **Assurance:** Standard
 > Phase 5 of `product-harness-configurability.md` (area I, part 1). The repo is public, and
-> controller diagnostics still post absolute checkout paths to issues: the #239 escalation
-> on 2026-11-28 did. This scrubs machine-identifying text from controller-written
-> diagnostics at write time, always, with no visibility mode. Draft 1. Next: owner
-> decisions on the open questions, then approval and `plan-to-issues`.
+> controller comments still post absolute checkout paths: the #239 escalation did on
+> 2026-11-28. This conceals the controller host's real roots in every comment the
+> controller posts, including replayed ones, always, with no visibility mode. Draft 2
+> answers the five findings of the draft-1 review. Next: owner decisions, then approval
+> and `plan-to-issues`.
 
 # Feature — Diagnostic hygiene for forge comments
 
 ## Tracker
-- [ ] D-1 Scrub controller diagnostics and make their paths repo-relative — open
+- [ ] D-1 Conceal host roots in controller comments and fix the diagnostic footer — open
 
 ---
 
@@ -18,152 +19,161 @@
 
 ## Goal
 
-Nothing the controller writes to a GitHub comment should identify the operator's machine:
-no home directory, username, temp directory or `.local` hostname. This matters now
-because the repository is public (`gh repo view` → `PUBLIC`), and every hold or escalation
-the controller posts is world-readable. Replay and recovery must keep working exactly as
+A comment the controller posts must not contain the host's repository path, home
+directory, temp directory or fully qualified hostname. This matters now because the
+repository is public (`gh repo view` → `PUBLIC`), so every hold and escalation is
+world-readable. Replay, recovery and the journal markers must keep working exactly as
 before.
 
 ## Current state
 
-- **Diagnostics are built in one place.** `diagnostic_note` in
-  `scripts/lib/ledger.pl:420-487` formats every controller hold and escalation note. It
-  includes a header, a clipped cause, command and verifier tails, station
-  `events.tail` and `stderr.tail`, a warnings line, and a footer.
-- **The footer prints absolute paths.** `ledger.pl:436,450,456` collect absolute ledger,
-  verify-record and tail paths. `ledger.pl:461-471` print them as `Ledger: …`, and
-  `Retry: … --body-file '<abs>/decision.md'`. The #239 escalation posted
-  `Ledger: /Users/<user>/Documents/dev/agentic-flow/.git/agentic-flow/ledger/…` and a
-  matching `Retry:` path.
-- **Redaction covers provider keys only.** `redact` (`ledger.pl:371-376`) replaces
-  `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` values. It also runs on locally retained
-  tails (`output_tail`, `ledger.pl:377-386`), which stay on the operator's disk.
-- **Hold notes take a second route.** `andon.sh:129-130` passes the note through
-  `ledger_comment_redact` (`ledger.pl:723`, the same `redact`). The station-infrastructure
-  preflight tail reaches it from `controller.sh:1066-1072`.
-- **The scanner already defines the rules.** `config/publish-scan.tsv` has `home-path`,
-  `temp-path` and `local-hostname` rows. `scripts/publish-scan.sh` reads the file, and it
-  ships to adopters as `core` payload (`config/payload.tsv:45`).
-- **The run marker is already safe.** `host=` is a 12-hex truncated SHA-256, not a
-  hostname, and the foreign-controller check (`andon.sh:215`) needs it.
+- **Diagnostics are built in one place.** `diagnostic_note` (`scripts/lib/ledger.pl:420-487`)
+  formats every controller hold and escalation note.
+- **Its footer prints absolute paths.** `ledger.pl:436,450,456` collect the ledger,
+  verify-record and tail paths, and `:471` prints them as `Ledger: …`.
+- **The `Retry:` line names the wrong file.** `:461-468` print `--body-file
+  '<common>/…/decision.md'`. That file is the controller's own stored outgoing comment
+  (`store_body`, `:489-500`), not an approver's answer. Passing it to `handoff resume`
+  posts the controller's comment back as the decision.
+- **Redaction covers provider keys only.** `redact` (`:371-376`) replaces
+  `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` values. Every diagnostic site already calls
+  it *before* clipping: the cause at `:428`, section text at `:447,449`, section titles
+  at `:480`, local tails at `:384`, and hold notes through `comment-redact` (`:723`,
+  `andon.sh:130`).
+- **The byte budget can overflow.** `:472-475` reserve 3,200 bytes for header and footer.
+  But a long warnings line is allowed to push the remainder below zero (`:475`), and
+  section titles are not counted.
+- **The posted decision is more than the diagnostic.** `controller.sh:572-603` renders
+  the full comment through `handoff_render` → `journal_render`. That comment holds the
+  markers, the station's result summary, the diagnostic, and the station warnings a
+  second time (`decision-warnings`, `:573`). The controller hashes it, records
+  `body_sha256`, and stores it as `decision.md`.
+- **Replay posts stored bytes.** After an interruption, `handoff_post` (`handoff.sh:121-143`)
+  checks the stored body's first-line transition marker against the CAS position and posts
+  the file unchanged (`file=$6`). A decision stored before an upgrade would still post its
+  paths.
+- **The run marker is already safe.** `host=` is a 12-hex truncated SHA-256, and the
+  foreign-controller check (`andon.sh:215`) needs it.
 
 ## Proposed approach
 
-### Option A — Always-on scrubbing of controller text (recommended)
+### Option A — Conceal literal roots, before clipping and at the posting boundary (recommended)
 
-Scrub only controller-authored diagnostic text, at the two output points
-(`diagnostic_note`'s final print and `comment-redact`), using the three
-`publish-scan.tsv` rules. Write footer paths relative to the Git common dir, so the
-`Retry:` line stays copy-pasteable. No config key, no mode.
+Extend `redact` to replace the host's actual root strings with fixed tokens. These are
+the repository root, `HOME`, the temp roots and an FQDN hostname. Every diagnostic site
+already calls `redact` before it clips, so no partial root can survive a cut. Then pass
+the controller's rendered body through `comment-redact` at the one place it is posted,
+the controller branch of `handoff_post`. That covers new decisions, replayed pre-upgrade
+decisions and the second warnings path alike. Stored bytes and their hash are left
+untouched.
 
-- Pros: closes the live leak in one helper. One rule source is shared with the scanner.
-  Local tails keep full detail for debugging. Nothing new to configure or document per
-  mode.
-- Cons: a private-forever adopter also gets scrubbed comments. That costs little, because
-  the footer still points at the full local files.
+- Pros: the guarantee is exact, because it names the real values, not patterns. No
+  regex runs over identifiers, so a plan ID such as `release.local` is never rewritten.
+  It is one function plus one call site, with no config and no dependency on the
+  scanner's rule file.
+- Cons: a username appearing outside those roots is not concealed. Local tail files also
+  get tokens instead of the absolute prefix. The prefix is recoverable on the same
+  machine, so this costs little.
 
-### Option B — The roadmap's mode-gated design
+### Option B — Scanner regexes (draft 1)
 
-Add `repo.visibility` (`private`, `public`, `private-then-public`), redact only in the
-public modes, make `publish-scan.sh --surface all` a standing check, and add
-`agentic-flow publish prepare`.
+Apply `publish-scan.tsv`'s `home-path`, `temp-path` and `local-hostname` rules at render
+time.
 
-- Why not now: the only known flip, this repo's, has already happened, so
-  `private-then-public` and `publish prepare` have no user. A mode adds a key, a
-  default decision and per-mode tests to protect behavior that is harmless everywhere.
-  Engineering standards §11.2 says to add no key without a user in the plan.
+- Why not: it misses `/tmp` and custom `TMPDIR` roots, leaves macOS per-user temp
+  components behind, and recognizes only some home roots. It can also rewrite dotted plan
+  IDs, and it misses replayed and second-path text.
+
+### Option C — The roadmap's mode-gated design
+
+`repo.visibility` modes, a standing scan and `publish prepare`.
+
+- Why not now: the only known flip has already happened, so the modes have no user
+  (engineering standards §11.2).
 
 ### Existing libraries and tools
 
 | Candidate | Covers | Maintenance / license | Size / transitive deps | Pros | Cons |
 |-----------|--------|-----------------------|------------------------|------|------|
-| Build it in `ledger.pl` | Scrub at write time | Ours | ~30 lines of Perl, no deps | Reuses the scanner's rule file | Regexes must stay in step with the scanner, so it reads the same rows |
-| gitleaks `--redact` | Secrets | Already required | None new | Already installed | Finds credentials, not paths or hostnames |
+| Build it in `ledger.pl` | Literal root concealment | Ours | ~25 lines of Perl core (`Cwd`) | Exact values, one function | Covers only the named roots |
+| `publish-scan.tsv` rules | Pattern matches | Ours | None | Already written | Incomplete coverage (Option B) |
+| gitleaks `--redact` | Secrets | Already required | None | Installed | Not paths or hostnames |
 
-None needed beyond what is installed.
+**Versions:** no change.
 
-### Versions
-
-No change.
-
-**Recommendation:** Option A. It fixes the leak that is happening today, and it adds no
-configuration surface.
+**Recommendation:** Option A.
 
 ## Interface (before the implementation)
 
 ```
 ledger.pl
-  sub scrub_public($text) -> $text
-    # applies publish-scan.tsv rows home-path -> "~", temp-path -> "<tmp>",
-    # local-hostname -> "<host>"; rows are loaded once from
-    # <scripts>/../config/publish-scan.tsv by rule id; a missing row fails closed
-  sub common_relative($abs_path) -> '"$(git rev-parse --path-format=absolute --git-common-dir)"/<rest>'
-    # when $abs_path is under the Git common dir; otherwise scrub_public($abs_path)
+  conceal_roots() -> [[literal, token], ...], longest literal first, computed once:
+    repo root: parent of the Git common dir (from $base) -> "<repo>"
+               (the common dir itself, when it is not named .git -> "<git>")
+    $HOME -> "~"
+    $TMPDIR without its trailing slash, plus its per-user parent when it ends in /T;
+      /tmp and /var/tmp -> "<tmp>"
+    `hostname` output, only when it contains a dot -> "<host>"
+    every path literal is used in both its logical and Cwd::abs_path forms
+  redact($bytes): provider keys (as today), then each concealed literal -> its token
 
-diagnostic_note   final print: scrub_public(redact(header.body.warnings.footer))
-                  footer paths and the Retry answer file go through common_relative
-comment-redact    print scrub_public(redact(input))
+diagnostic_note: the budget counts the header, footer, warnings line and every section
+  title; the assembled body is at most 3,200 bytes and always ends with the footer
+  footer:  Ledger: <paths, unchanged; redact turns the prefix into <repo>>
+           Retry:  scripts/agentic-flow handoff N resume --as approver --body-file <answer.md>
+                   (write your decision to answer.md first)
+           station-infrastructure keeps its hold-clear line
 
-unchanged: redact(), output_tail(), store_tails() (local files keep full text),
-           bounded_comment(), journal_render(), the run marker and transition markers
+handoff_post, controller branch (file=$6): the CAS marker check still reads "$6"; the
+  posted file is `ledger_comment_redact "$6"`; decision.md and body_sha256 are unchanged
 ```
 
-Footer, before and after:
-
-```
-Ledger: /Users/<user>/…/.git/agentic-flow/ledger/setup-upgrade-wizard.jsonl
-Retry: scripts/agentic-flow handoff 239 resume --as approver --body-file '/Users/<user>/…/decision.md'
-
-Ledger: "$(git rev-parse --path-format=absolute --git-common-dir)"/agentic-flow/ledger/setup-upgrade-wizard.jsonl
-Retry: scripts/agentic-flow handoff 239 resume --as approver --body-file "$(git rev-parse --path-format=absolute --git-common-dir)"/agentic-flow/ledger/runs/setup-upgrade-wizard/239/2/executor/1/2/decision.md
-```
+**Guarantee:** a controller-posted comment never contains these literal strings: the
+repository root, `HOME`, `TMPDIR` or its macOS per-user parent, `/tmp`, `/var/tmp` (each in
+logical and physical form), or an FQDN hostname. `publish-scan.sh` remains the audit for
+anything else.
 
 ## Threat model (one paragraph)
 
 The untrusted actor is any reader of a public repository's issues. The data is
-low-sensitivity identifying text: an OS username, a home-directory layout, a temp path,
-a `.local` hostname. The worst case today is a stranger learning the operator's
-username and machine name. This change adds no trust boundary. Its own risk is
-breaking replay by rewriting a field that recovery parses. So it touches only
-controller-authored free text, never markers, and a test pins the markers byte for
-byte.
+low-sensitivity identifying text: a username inside a home path, a directory layout, a
+machine name. This change adds no trust boundary. Its own risk is breaking replay. So
+stored bodies, their hashes and the CAS check are untouched, concealment replaces only
+host-specific literals, and markers are tested byte for byte.
 
 ## Failure behavior
 
 | External call | On timeout | On malformed response | On partial success |
 |---------------|-----------|-----------------------|--------------------|
-| Read `config/publish-scan.tsv` | n/a (local file) | A missing file, or a missing or invalid required row: fail closed with `publish-scan rules unavailable`. The diagnostic is not posted, and the controller returns its existing infrastructure exit 5 | n/a |
-| `git rev-parse` (run by the reader, not the controller) | n/a | n/a | n/a |
+| `hostname` | n/a | Non-zero exit, or no dot in the output: no host token | n/a |
+| `Cwd::abs_path` on a root | n/a | Undefined: use the logical form only | n/a |
+| Unset `HOME` or `TMPDIR` | n/a | Nothing to conceal for that root | n/a |
+| `comment-redact` at post | n/a | Non-zero exit: the post is not attempted, and `handoff_post` returns 5 | n/a |
 
-Bounds: scrubbing runs on bodies already capped at 3,200 bytes (`ledger.pl:472`) and on
-`comment-redact` inputs capped at `$MAX_LINE`. Three regexes, no new loops.
+Bounds: at most 12 literals, each replaced over input already capped at `$MAX_LINE`.
 
 ## Out of scope / What NOT to build in this pass
 
-- `repo.visibility`, the standing scan and `agentic-flow publish prepare`. These are
-  deferred to `docs/backlog/feature-visibility-modes.md`, to be built only when an
-  adopter plans a private-to-public flip.
-- Scrubbing station-authored text: the result summary, the ask, and Evidence bullets.
-  The roadmap marks ask and decision bodies as required, and `publish-scan.sh --surface
-  github` reports leaks there.
-- Editing comments already posted. That is an owner action with
-  `publish-scan.sh --surface github` (see Open questions).
-- Part 2 (the hidden-files tier), forge abstraction, and any change to the run marker.
+- `repo.visibility`, the standing scan and `publish prepare`. These are deferred to
+  `docs/backlog/feature-visibility-modes.md`, on demand.
+- Usernames outside the concealed roots, and temp roots other than the ones named.
+- Bodies that people or interactive agents pass to `handoff --body-file`.
+- Editing comments already posted (see Open questions).
+- Part 2 (the hidden-files tier) and any change to the run marker.
 
 ## Open questions
 
-- [BLOCKING] Accept Option A: always-on scrubbing, with `repo.visibility`, the standing
-  scan and `publish prepare` moved to the backlog? This also settles the roadmap's
-  *Visibility default* decision as moot.
+- [BLOCKING] Accept Option A, and move `repo.visibility`, the standing scan and
+  `publish prepare` to the backlog? This settles the roadmap's *Visibility default*
+  decision as moot.
 - [BLOCKING] Accept the host fingerprint (`host=`, 12 hex) as a required, pseudonymous
-  field that stays in public comments? This is the second half of the same roadmap
-  decision.
-- Clean up already-posted comments? The #239 escalation (2026-11-28) and any other
-  controller notes since the 2026-11-23 scan carry absolute paths. The owner can run
-  `scripts/publish-scan.sh --surface github` to list them and edit them. GitHub keeps
-  edit history, as the publish-scan reference notes.
-- Leave station-authored text unscrubbed (recommended), or scrub it too and accept that
-  the comment copy of an ask may differ from the station's words?
+  field that stays in public comments?
+- [BLOCKING] Station text inside a controller-posted comment (the ask, the summary,
+  Evidence bullets) gets the same root tokens at posting. The ledger keeps the original
+  words. Accept that, given the roadmap's "never redact the ask body"?
+- Clean up comments already posted? The #239 escalation and any controller notes since
+  the 2026-11-23 scan carry paths. The owner can run `scripts/publish-scan.sh --surface github`
+  to list them. GitHub keeps edit history.
 
 ---
 
@@ -171,35 +181,43 @@ Bounds: scrubbing runs on bodies already capped at 3,200 bytes (`ledger.pl:472`)
 
 ## Acceptance scenarios
 
-1. **Scrubbed diagnostic.** Given a station-escalation diagnostic whose cause, command
-   tail, warnings line and `stderr.tail` contain `/Users/alice/proj`,
-   `/private/var/folders/ab/T/x`, `/var/folders/ab/T/y`, `/home/bob/z` and `mbp.local`, when
-   `diagnostic_note` renders, then none of those strings appear. In their place are `~/proj`,
-   `<tmp>/x`, `<tmp>/y`, `~/z` and `<host>`. A provider key in the same input is still
+Each scenario asserts against the complete comment captured by the mock forge, not the
+raw `diagnostic_note` output. Fixtures set `HOME`, `TMPDIR` (with a trailing slash and a
+symlinked logical form) and a stub `hostname` on `PATH`. Credential-shaped and path
+strings are built with `printf`.
+
+1. **Replay of a pre-upgrade decision.** Given a hash-valid stored `decision.md` whose
+   body contains the fixture's repo root, `HOME` and `TMPDIR`, and a run interrupted
+   after the decision record, when the controller recovers and posts it, then:
+   - the posted comment contains none of those literals;
+   - `decision.md` bytes and `body_sha256` are unchanged;
+   - the CAS check passes;
+   - the posted transition marker line is byte-identical to the stored one.
+2. **Clip boundary.** Given a cause whose 300-byte clip falls inside the `HOME` literal,
+   and a section line cut inside an FQDN hostname, the posted comment contains no prefix
+   of either literal longer than 4 bytes.
+3. **Oversized diagnostic.** Given 40 warnings of 200 bytes and full sections, the
+   diagnostic is at most 3,200 bytes and still ends with the `Retry:` line.
+4. **Second warnings path.** Given a station warning that contains the repo root and
+   `HOME`, the posted escalation comment contains neither.
+5. **Every root form.** The logical and physical forms of the repo root, `HOME`,
+   `TMPDIR`, its per-user parent, `/tmp`, and a dotted stub hostname are each absent and
+   replaced by their tokens. A dotless stub hostname is left alone.
+6. **Footer.** With plan ID `release.local`, the `Ledger:` line reads
+   `<repo>/.git/agentic-flow/ledger/release.local.jsonl`. The `Retry:` line uses
+   `--body-file <answer.md>` and never names `decision.md`.
+7. **Unchanged fields.** The run marker (`host=` 12 hex) and the transition and review
+   markers are byte-identical to an unconcealed render. A provider key is still
    `[redacted]`.
-2. **Copyable footer.** Given the same run, the `Ledger:` and `Retry:` lines contain no
-   absolute path. Running the `Retry:` answer path through `bash -c 'printf %s …'` in a
-   linked worktree of the fixture yields the same file the ledger records as the run's
-   `body_file`.
-3. **Path outside the common dir.** A verify-record or tail path outside the Git common
-   dir is printed scrubbed, not dropped.
-4. **Hold note.** A station-infrastructure hold whose preflight stderr contains a home
-   path posts a note without it, through `comment-redact`.
-5. **Fail closed.** With the `home-path` row removed from the fixture's
-   `config/publish-scan.tsv`, `ledger_backend diagnostic` exits nonzero with
-   `publish-scan rules unavailable` and prints no body.
-6. **Required fields untouched.** The rendered comment's `agentic-flow-run: run=…;
-   host=<12 hex>` line and transition markers are byte-identical to the unscrubbed
-   render. The local `stderr.tail` and `events.tail` files still contain the original
-   absolute paths.
 
 ## Invariants
 
-- Scrubbing applies only to controller-authored diagnostic text. `redact`, local tail
-  files, markers, `bounded_comment` and station result summaries are unchanged.
-- `scrub_public` reads its patterns from `config/publish-scan.tsv` by rule id. No
-  second copy of the regexes exists.
-- The 3,200-byte diagnostic budget still holds after the footer change.
+- What is posted is `comment-redact` applied to what is stored. Stored decision bytes,
+  hashes and the CAS check never change.
+- Concealment replaces only `conceal_roots()` literals. There are no regexes over text,
+  and it is idempotent.
+- Every `redact` call stays before its clip. The assembled diagnostic is at most 3,200
+  bytes.
 - Bash 3.2 and Perl core modules only.
 
 ```agentic-flow-plan
@@ -217,8 +235,8 @@ Base: `main`. Branch `configurability-phase-5`. One commit, closing the work iss
 
 ## Definition of done (whole brief)
 The D-1 DoD is met, and `make check` and `make test` pass. Manually, the next controller
-hold or escalation on this repo shows `"$(git rev-parse …)"`-prefixed paths and no
-`/Users/` text.
+hold or escalation on this repo shows `<repo>` and `~` tokens, no `/Users/` text, and a
+`Retry:` line with `<answer.md>`.
 
 ## Verification commands
 ```bash
@@ -229,45 +247,50 @@ make test
 
 ---
 
-## D-1 — Scrub controller diagnostics and make their paths repo-relative
+## D-1 — Conceal host roots in controller comments and fix the diagnostic footer
 **Why first:** it is the only step. The leak recurs on every hold or escalation the
-controller posts to this public repository.
+controller posts to this public repository, and the `Retry:` line misleads the approver.
 
-**Approach:** In `scripts/lib/ledger.pl`, add `scrub_public`. It loads the
-`home-path`, `temp-path` and `local-hostname` patterns once from `config/publish-scan.tsv`,
-resolved from the helper's own location as `scripts/publish-scan.sh` does, and replaces
-matches with `~`, `<tmp>` and `<host>`. A missing file or row fails closed. Apply it
-after `redact` at `diagnostic_note`'s final print and in the `comment-redact` command.
-Leave `redact`, `output_tail` and `store_tails` alone, so local files keep full text.
-Add `common_relative`. For a path under the Git common dir (the ledger base's
-grandparent, `ledger.pl`'s `$base`), it returns the
-`"$(git rev-parse --path-format=absolute --git-common-dir)"/…` form. Use it for every
-`Ledger:` path and for the `Retry:` answer file, replacing the single-quoted absolute
-path. Paths outside the common dir fall back to `scrub_public`. Keep the footer within
-the existing 3,200-byte budget.
+**Approach:**
+- **`redact`:** in `scripts/lib/ledger.pl`, add `conceal_roots`, computed once per
+  process, as the Interface lists. Make `redact` apply it after the provider keys,
+  longest literal first, using literal (`index`/`quotemeta`) replacement.
+- **Clipping:** keep every existing `redact` call before its clip.
+- **Budget:** in `diagnostic_note`, count the warnings line and section titles. Clip the
+  warnings line to what remains after the header and footer. Assert that the assembled
+  body fits in 3,200 bytes before printing.
+- **Footer:** replace the `decision.md` answer path with the `<answer.md>` placeholder and
+  a one-line instruction.
+- **Posting:** in `handoff_post`'s controller branch (`handoff.sh:126-133`), keep the
+  marker check on `"$6"`. Post a `ledger_comment_redact "$6"` copy written under
+  `$HANDOFF_TMP`, and return 5 if it fails. Do not change `store_body`, `body_sha256` or
+  the replay CAS.
 
-**Test:** Extend the controller `ledger` scenario in `scripts/tests/controller.sh`, next
-to the existing diagnostic and redaction assertions (`:2533`, `:2567-2579`). Cover
-acceptance scenarios 1-6, failure paths first: 5 (fail closed), then 3, 1, 2, 4 and 6.
-Build home and temp paths with `printf` from parts, as the staged-secret rule requires.
-Add each new `fail` message to `scripts/tests/assertion-additions.txt`. Update any
-existing assertion that expects an absolute `Ledger:` or `--body-file` path.
+**Test:** Extend the controller `ledger` scenario in `scripts/tests/controller.sh`, near
+the diagnostic and redaction assertions (`:2533`, `:2567-2579`, `:2690-2703`). Capture
+posted bodies with the existing mock `--body-file` hook (`:2358`). Cover the acceptance
+scenarios failure paths first: 1 (replay), 2, 3, 4, then 5, 6 and 7. Add each new `fail`
+message to `scripts/tests/assertion-additions.txt`. Update assertions that expect the old
+`--body-file … decision.md` footer.
 
-**DoD:** Controller-written hold and escalation bodies contain no home, temp or `.local`
-host text. Their footer paths are common-dir-relative and resolve to the recorded files.
-Markers and local tails are unchanged. `make test-one F=controller S=ledger` and
-`make check` pass.
+**DoD:**
+- Comments the controller posts, both new and replayed, contain none of the concealed
+  literals.
+- The footer's `Retry:` line uses `<answer.md>`.
+- Diagnostics stay within 3,200 bytes.
+- Stored decisions, hashes and markers are unchanged.
+- `make test-one F=controller S=ledger` and `make check` pass.
+
 **Verify:** `make test-one F=controller S=ledger`
 **Risks:**
-- The `temp-path` rule matches `/var/folders` inside a common-dir path on macOS, when
-  the checkout itself lives under a temp dir (test fixtures do). Convert to the
-  common-relative form before scrubbing, so the footer is never half-scrubbed.
-- `--path-format` needs Git 2.31 or newer. `budget.sh` already depends on it, so this
-  adds no new floor.
-- A scrubbed cause line can change a test that greps the clipped cause. Keep the clip
-  after scrubbing, so the 300-byte limit still applies to what is posted.
+- Test fixtures live under the temp dir, so the repo root sits inside `<tmp>`. Replacing
+  the longest literal first yields `<repo>`, not `<tmp>/…`.
+- If a reconcile path compares a posted comment body with `body_sha256`, the posted copy
+  would differ. Check `handoff_read` and recovery: today they match on the marker ID only.
+- `hostname` may be slow or absent in CI. Call it once, and treat failure as "no host
+  token".
 **Red-first:** `scripts/self-test.sh --only controller --scenario ledger` — scripts/self-test.sh scripts/tests/controller.sh
-**Commit:** `Scrub controller diagnostics and make their paths repo-relative`
+**Commit:** `Conceal host roots in controller comments and fix the diagnostic footer`
 
 ---
 
