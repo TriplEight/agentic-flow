@@ -273,13 +273,10 @@ scenarios failure paths first: 1 (replay), 2, 3, 4, then 5, 6 and 7. Add each ne
 message to `scripts/tests/assertion-additions.txt`. Update assertions that expect the old
 `--body-file … decision.md` footer.
 
-**DoD:**
-- Comments the controller posts, both new and replayed, contain none of the concealed
-  literals.
-- The footer's `Retry:` line uses `<answer.md>`.
-- Diagnostics stay within 3,200 bytes.
-- Stored decisions, hashes and markers are unchanged.
-- `make test-one F=controller S=ledger` and `make check` pass.
+**DoD:** Comments the controller posts, both new and replayed, contain none of the
+concealed literals. The footer's `Retry:` line uses `<answer.md>`. Diagnostics stay
+within 3,200 bytes. Stored decisions, hashes and markers are unchanged.
+`make test-one F=controller S=ledger` and `make check` pass.
 
 **Verify:** `make test-one F=controller S=ledger`
 **Risks:**
