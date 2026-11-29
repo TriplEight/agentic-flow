@@ -1,15 +1,14 @@
 <!-- TRIAGE (first pass · 2026-11-28) -->
-> **Type:** Feature · **Status:** 🟦 Proposal
+> **Type:** Feature · **Status:** ✅ Done
 > **Assurance:** Strict (changes how `upgrade` and `init.sh` write adopter files, the upstream record and the version stamps; adds a command-policy floor row; project baseline is Standard)
 > Phase 4 of [harness configurability](product-harness-configurability.md) (area D). `upgrade` and `init.sh` walk each merge candidate on a terminal (keep, take, edit or defer) and advance the version once none is left. `upgrade` adds new config keys. A new `agentic-flow setup` chooses station CLIs and plan defaults through `roles set` and `config set`. Draft 7, written against `0.21.0` (`2fee56b`). Owner decisions recorded 2026-11-28: all four recommendations in *Open questions* accepted. Drafts 2–7 answer the first six reviews (see *Revision history*). Next: re-review, then owner approval.
 
 # Feature — Setup and upgrade wizards
 
 ## Tracker
-- [ ] f-1 — walk merge candidates in `upgrade` and add missing config keys — open
-- [ ] f-2 — walk candidates in `init.sh` and promote a merged first adoption — open
-- [ ] f-3 — add `agentic-flow setup`, call it from `init.sh`, document and release — open
-
+- [x] f-1 — #238; approved=12c2f240b6738a4e93af85a2d9d46ed0afc020b2; submissions=12c2f240b6738a4e93af85a2d9d46ed0afc020b2
+- [x] f-2 — #239; approved=42f2c7139ddf400e83932ab62251b2198fbcdeb8; submissions=42f2c7139ddf400e83932ab62251b2198fbcdeb8
+- [x] f-3 — #240; approved=f3986baae86d76313ff2a3afca5db2f629656588; submissions=f3986baae86d76313ff2a3afca5db2f629656588
 ---
 
 # Part A — Analysis
@@ -673,10 +672,10 @@ that reproduce them. Agents cannot run it. The release documents all three steps
 - **Tracking issue:** url=https://github.com/wabkebab/agentic-flow/issues/237
 - **Approval:** status=approved; by=wabkebab; at=2026-11-28; rev=bd631f770c9ce714cd3a21c304f96009ce335909
 - **Implementation head:** source=pr-head
-- **Implementation PR:** pending
+- **Implementation PR:** source=final-approval
 - **Verification evidence:** source=final-approval-run
 - **Review verdict:** source=close-out-attestation
-- **Memory:** pending
+- **Memory:** status=n/a
 - Close-out: `ship` finalizes Status and Tracker, sets TRIAGE to Done, and commits this
   document's move and the updated index before the first push. It opens the PR and
   waits for CI. The reviewer runs `final-approve` to record the PR, head, and run attempt
