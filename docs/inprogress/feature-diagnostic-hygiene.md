@@ -3,15 +3,15 @@
 > **Assurance:** Standard
 > Phase 5 of `product-harness-configurability.md` (area I, part 1). The repo is public, and
 > the controller's diagnostic footer posts absolute checkout paths: the #239 escalation did
-> on 2026-11-28. This makes the footer pathless and gives holds and escalations next-step
-> lines that actually work. Draft 4 is footer-only by owner decision (2026-11-30), after
-> three review rounds on free-text concealment. Free-text concealment moves to the
-> backlog. Next: owner approval, then `plan-to-issues`.
+> on 2026-11-28. This makes the footer pathless, gives escalations and holds next steps
+> that work as pasted, and bounds the note. The scope is footer-only by owner decision
+> (2026-11-30). Draft 5 answers the round-4 review. Next: owner approval, then
+> `plan-to-issues`.
 
 # Feature — Diagnostic hygiene for forge comments
 
 ## Tracker
-- [ ] D-1 Make the diagnostic footer pathless and correct for holds and escalations — open
+- [ ] D-1 Make the diagnostic footer pathless, give each stop a working next step, and bound the note — open
 
 ---
 
@@ -20,58 +20,61 @@
 ## Goal
 
 The footer the controller appends to every hold and escalation must not contain any host
-path. It must tell the approver a next step that works from that workflow state. The
-repository is public (`gh repo view` → `PUBLIC`), so these comments are world-readable.
-Markers, replay, recovery and station packets must not change.
+path. It must give the approver a next step that works as pasted, from that workflow
+state and with the entry point adopters have (`scripts/agentic-flow`). The note must stay
+within its byte budget. The repository is public (`gh repo view` → `PUBLIC`). Stored
+decisions, replay, markers and station packets must not change.
 
 ## Current state
 
 - **One formatter.** `diagnostic_note` (`scripts/lib/ledger.pl:420-487`) builds the note for
-  every `controller_hold` (`controller.sh:216-219`, about 20 call sites for every hold
-  reason). It also builds the note for the escalation decision body: an ask or the bounce
-  cap (`controller.sh:579-582`).
+  every `controller_hold` (`controller.sh:216-219`, about 20 call sites). It also builds the
+  note for the escalation decision body: an ask or the bounce cap (`controller.sh:579-582`).
 - **The footer leaks.** `:436,450,456` collect absolute ledger, verify-record and tail paths,
   and `:471` prints them as `Ledger: …`. Both absolute paths in the #239 escalation came from
   this footer.
-- **The footer's `Retry:` line is wrong in three ways.**
-  - Escalations get `--body-file '<common>/…/decision.md'` (`:461-468`). That file is the
-    controller's own stored comment (`store_body`, `:489-500`), not an answer.
-  - Every non-infrastructure hold also gets `handoff … resume`. But `resume` is legal only
-    from `escalated`, and a hold does not move the step there.
+- **The `Retry:` line is wrong in three ways.**
+  - Escalations get `--body-file '<common>/…/decision.md'`, which is the controller's
+    own stored comment (`store_body`, `:489-500`).
+  - Non-infrastructure holds get `resume`, which is legal only from `escalated`.
   - Station-infrastructure holds get `--hold-id <hold-id>`, which Bash parses as a
-    redirection. The hold ID is assigned only when the hold posts, after the note is built
-    (`controller.sh:218-219`).
-- **Status already knows the clear command.** `agentic-flow status <plan-id>` prints each
-  open hold's `agentic-flow hold clear <doc> <hold-id>` line (roadmap area E).
-- **The byte budget can overflow.** `:472-476` let a long warnings line push the remainder
-  below zero, and section titles are not counted. The footer can then lose its room.
-- **Per-run files live under `ledger/runs/`.** `store_tails` (`:391`) and `store_body` (`:492`)
-  write to `<common>/agentic-flow/ledger/runs/<plan>/<issue>/…`.
+    redirection.
+- **The hold ID exists only at posting.** `andon.sh:107-116` assigns `<plan>/hold/<n>`
+  after the note has been built. It then renders the hold comment with the facts line
+  `Issue: #N · Reason: R` (`:131-133`). `handoff <issue> hold-clear --as approver --hold-id <id>`
+  needs only that issue and ID. `status` does print a clear command, but it reads
+  clone-local caches, omits holds when the cache is absent or inconsistent, and prints
+  bare `agentic-flow` (`status.jq:150`).
+- **The budget does not bound the note.** `:472-484` give every section an equal share
+  but always emit every section and its title. A long warnings line can push the
+  remainder below zero (`:475-476`). The round-4 review reproduced a 5,338-byte note
+  with 100 failing commands and no warnings.
+- **Decisions are hashed whole.** The controller stores and hashes the complete rendered
+  decision (`controller.sh:598-601`). A new footer therefore changes *newly generated*
+  decision bytes. Stored decisions replay byte for byte (`handoff.sh:126-133`).
+- **Per-run files live under `ledger/runs/`.** `store_tails` (`:391`), `store_body` (`:492`).
 
 ## Proposed approach
 
-### Option A — Footer-only (recommended; owner decision 2026-11-30)
+### Option A — Pathless footer, clear command at hold rendering, bounded note (recommended)
 
-- **No paths:** the footer names the plan ID, the run path and the fixed local layout. It
-  prints no host path.
-- **Two footers:** `diagnostic_note` takes its context, `hold` or `escalation`, from its
-  caller.
-  - An escalation footer gives a pasteable `resume … --body-file answer.md`.
-  - A hold footer points to `agentic-flow status <plan-id>`, which prints the clear command
-    with the real hold ID.
-- **Budget:** fixed so the footer always fits.
+- **Footer:** names only identifiers and the fixed local layout.
+- **Escalation footer:** gives `resume … --body-file answer.md`.
+- **Hold footer:** says to resolve the cause, then run the clear command on the hold's
+  own facts line. `andon.sh` adds that command, with the real hold ID, when it renders
+  the hold. That is the only place the ID exists, and it needs no cache.
+- **Budget:** reserves the footer first. Sections are kept in formatter order while they
+  fit, and an omission line counts the rest.
 
-- Pros: removes the leak that actually happened. It touches no shared helper, so holds,
-  stored tails, retry packets, rendered comments and replay are untouched by construction.
-- Cons: free-text sections (cause, command and verifier output, station tails) can still
-  carry host paths. That is an accepted risk below.
+- Pros: every next step is exact and works from any checkout. It doesn't touch `redact`,
+  tails, stored decisions, replay or packets.
+- Cons: every hold comment, including holds that humans open, gains one facts-line
+  command. That line is not a marker, so no parser reads it.
 
-### Option B — Footer plus free-text concealment (drafts 1-3)
+### Option B — Point holds at `status` (draft 4)
 
-- Why not now: three review rounds found that concealment reaches shared paths. Those
-  include hold re-redaction of the assembled note, stored verifier tails that feed retry
-  packets, and seek-window suffixes. It moves to the backlog with those constraints
-  recorded.
+- Why not: it depends on a clone-local cache, can omit the hold, and prints the wrong
+  entry point for adopters.
 
 ### Existing libraries and tools
 
@@ -85,39 +88,49 @@ None needed.
 
 ```
 ledger.pl  diagnostic <plan> <run> <issue> <cause-file> <records-file> <hold|escalation>
-           (a sixth, required argument; any other value fails)
+           (a sixth, required argument; any other value fails, and nothing is printed)
 controller.sh  controller_diagnostic <issue> <run> <cause-file> <hold|escalation>
            controller_hold passes "hold"; the decision path (:582) passes "escalation"
 
-footer, both contexts (no host path, plan and run are identifiers):
-  Local evidence: ledger/<plan>.jsonl and ledger/runs/<run path>/ under <git common dir>/agentic-flow/
-  (with a verify record: also verify/<sha>.json)
+footer, both contexts:
+  Local evidence: ledger/<plan>.jsonl and ledger/runs/<run path>/ under the Git common dir's agentic-flow/
+  (with a verify record, also: verify/<sha>.json)
 footer, escalation:
   Next: write your decision to answer.md, then run:
   scripts/agentic-flow handoff <issue> resume --as approver --body-file answer.md
 footer, hold:
-  Next: resolve the cause above, then run scripts/agentic-flow status <plan>;
-  it prints the hold clear command for this hold.
+  Next: resolve the cause above, then run the Clear command on this comment's facts line.
 
-budget: header + footer + warnings line + every section title + section bodies <= 3,200 bytes;
-        the warnings line is clipped to what remains; the footer is never cut
+andon.sh hold rendering, facts line (every hold):
+  Issue: #<issue> · Reason: <reason> · Clear: scripts/agentic-flow handoff <issue> hold-clear --as approver --hold-id <id>
+
+budget (3,200 bytes in all):
+  1. reserve the footer, then the header (cause already clipped to 300 bytes)
+  2. warnings line: clipped to at most 300 bytes, and to what remains
+  3. reserve the omission line: "[N more sections omitted; see local evidence]"
+  4. sections in formatter order (launch stderr, failing commands, verifier output,
+     events.tail, stderr.tail): a section is kept while its title plus at least one
+     excerpt line fits; kept sections share the remainder equally after their titles;
+     each excerpt keeps its last lines within its share and its existing line cap
+  5. any section that does not fit is omitted and counted on the omission line
 ```
 
 ## Threat model (one paragraph)
 
 The untrusted actor is any reader of a public repository's issues. The data is
-low-sensitivity identifying text: a username inside a home path, a directory layout. This
-change adds no trust boundary and only removes text. Its own risk is breaking the
-diagnostic contract or misleading the approver. So it changes only the footer and the
-budget, and each footer is tested against the workflow state it names.
+low-sensitivity identifying text, such as a username inside a home path. This change adds
+no trust boundary and removes text. Its own risk is misleading the approver or breaking
+replay. So each next step is executed in tests from the workflow state it names, and
+stored decisions and replay are pinned byte for byte.
 
 ## Failure behavior
 
 | External call | On timeout | On malformed response | On partial success |
 |---------------|-----------|-----------------------|--------------------|
-| `diagnostic` with a missing or unknown context | n/a | Fails. The caller returns its existing exit 5, and nothing posts | n/a |
+| `diagnostic` with a missing or unknown context | n/a | Fails and prints nothing. The caller returns its existing exit 5, and nothing posts | n/a |
+| Header plus footer alone exceed the budget | n/a | Cannot happen: the cause is capped at 300 bytes, and the header and footer have fixed fields. The formatter fails rather than emit more than 3,200 bytes | n/a |
 
-Bounds: unchanged, a 3,200-byte note.
+Bounds: a note of at most 3,200 bytes, and at most one omission line.
 
 ## Accepted risks (owner, 2026-11-30; recorded in `docs/accepted_risks.md` at close-out)
 
@@ -126,29 +139,26 @@ Bounds: unchanged, a 3,200-byte note.
 2. **Station-authored text** is posted as written: the summary, ask, Evidence bullets and
    base64 `findings-json`.
 3. **Pre-upgrade replay.** A decision stored before the upgrade, and interrupted before its
-   post, replays its stored bytes unchanged.
+   post, replays its stored bytes unchanged, including the old footer.
 
 **Audit limits.** `scripts/publish-scan.sh --surface github` matches raw comment text
 against `config/publish-scan.tsv`: standard home paths, standard temp paths and `.local`
 hostnames. It does not decode `findings-json`. It does not know custom roots, such as a
 repository outside the home directory, `AGENTIC_WORKTREE_ROOT`, or a custom `TMPDIR`.
-Findings in those places are not detected.
 
 ## Out of scope / What NOT to build in this pass
 
-- Free-text concealment. This is `docs/backlog/feature-diagnostic-concealment.md`, on
-  demand. The design constraints learned in drafts 1-3 go in the roadmap entry.
+- Free-text concealment (`docs/backlog/feature-diagnostic-concealment.md`, on demand).
 - `repo.visibility`, the standing scan and `publish prepare` (backlog).
+- Changes to `status`, its cache or its command text.
 - Editing comments already posted (see Open questions).
-- Any change to markers, rendered comments, stored decisions, tails or packets.
 
 ## Open questions
 
-- *Decided 2026-11-29 (owner):* always-on, with no visibility modes. The host
-  fingerprint (`host=`, 12 hex) stays as a required, pseudonymous field.
+- *Decided 2026-11-29 (owner):* always-on, with no visibility modes. The host fingerprint
+  (`host=`, 12 hex) stays as a required, pseudonymous field.
 - *Decided 2026-11-30 (owner):* footer-only scope. The three accepted risks above are
-  accepted with the audit limits as stated. This replaces the 2026-11-29 acceptance of
-  root tokens in station text, which no longer applies.
+  accepted with the audit limits as stated.
 - Clean up comments already posted? The #239 escalation and any controller notes since
   the 2026-11-23 scan carry footer paths. `scripts/publish-scan.sh --surface github` lists
   the standard-pattern ones. GitHub keeps edit history.
@@ -160,36 +170,51 @@ Findings in those places are not detected.
 ## Acceptance scenarios
 
 Fixtures put the repository and the ledger under a home-like path. That path is built with
-`printf`. Assertions read the comment captured by the mock forge.
+`printf`. The executable scenarios (3 and 4) run in the controller recovery scenario's
+stubbed-forge fixture (`scripts/tests/controller.sh:3021` onward, where only `handoff_gh`
+is stubbed), and read the comment body passed to the stub.
 
 1. **Unknown context.** Running `ledger_backend diagnostic` with no context, or with
    `retry`, exits non-zero and prints nothing.
-2. **Oversized diagnostic.** Given 102 maximal warnings and full sections, the note is at
-   most 3,200 bytes. Its footer is complete and is the last text.
-3. **Escalation footer applies.** When a station asks while executing, the posted
-   escalation footer has no host path and no `decision.md`. Write `answer.md` in the
-   fixture, then run the footer's command line exactly as posted. It must pass `bash -n`
-   and succeed. The step returns to its recorded return state, with `answer.md`'s text as
-   the decision.
-4. **Hold footer applies.** For a station-infrastructure hold and an
-   `unexplained-worktree-changes` hold, the posted footer has no host path, no `resume`
-   and no `<`. Running `scripts/agentic-flow status <plan>` as written prints
-   `hold clear <doc> <id>` with the posted hold's ID. Running that line clears the hold.
+2. **Bounded note.** Each of these yields a note of at most 3,200 bytes, ending with the
+   complete footer:
+   - 100 failing commands and no warnings;
+   - 102 maximal warnings plus full sections.
+
+   When sections are dropped, the omission line gives the right count. Kept sections
+   appear in formatter order.
+3. **Escalation next step works.** When a station asks while executing, the posted
+   escalation has a footer with no host path and no `decision.md`. Write `answer.md`, then
+   run the footer's command line exactly as posted, with the fixture's
+   `scripts/agentic-flow`. It must pass `bash -n` and succeed. The step returns to its
+   recorded return state with `answer.md`'s text as the decision.
+4. **Hold next step works.** These holds are posted:
+   - a station-infrastructure hold;
+   - an `unexplained-worktree-changes` hold;
+   - an ask outside `executing` or `reviewing`, which wraps an escalation note in a hold
+     (`controller.sh:582-585`).
+
+   Each posted comment's footer is the hold footer: no host path, no `resume`, no `<`. Its
+   facts line carries `Clear: scripts/agentic-flow handoff <issue> hold-clear --as approver --hold-id <id>`,
+   with the ID from the comment's hold marker. Running that line as posted clears the hold.
 5. **Layout hint.** Both footers name `ledger/<plan>.jsonl` and `ledger/runs/<run path>/`
-   with the real plan ID and run path. A plan ID such as `release.local` appears
-   unchanged.
-6. **Nothing else moves.** The diagnostic header, sections, markers, stored decision bytes
-   and packet fields are byte-identical to the pre-change render for the same fixture.
-   Only the footer differs.
+   with the real identifiers. A plan ID such as `release.local` appears unchanged.
+6. **What must not move.**
+   - Replaying a decision stored before the change posts its stored bytes, and
+     `body_sha256` is unchanged.
+   - In a newly generated decision, the transition, review and run markers and the packet
+     fields that the next station decodes equal those of the pre-change render.
+   - When no section is omitted, the header and every section excerpt are unchanged. Only
+     the footer differs.
 
 ## Invariants
 
-- Only the footer text and the budget arithmetic change. `redact`, `comment-redact`,
-  `output_tail`, tails, stored decisions, replay, rendered comments and packets are
-  unchanged.
-- No footer line contains `<` or `>` outside the `<git common dir>` description line.
-  Every command line can be pasted as written.
-- The note is at most 3,200 bytes, and the footer is never cut.
+- Only the footer, the budget, the `diagnostic` context argument and the hold facts line
+  change. `redact`, `comment-redact`, `output_tail`, tails, stored decisions, replay,
+  markers and packets do not.
+- Every command line in a footer or facts line can be pasted as written, and contains no
+  `<` or `>`.
+- A note never exceeds 3,200 bytes, and its footer is never cut.
 
 ```agentic-flow-plan
 format: 2
@@ -206,56 +231,57 @@ Base: `main`. Branch `configurability-phase-5`. One commit, closing the work iss
 
 ## Definition of done (whole brief)
 The D-1 DoD is met, and `make check` and `make test` pass. Manually, the next controller
-hold or escalation on this repo shows a pathless footer with the matching next step.
+hold or escalation on this repo shows a pathless footer, and a hold shows its Clear line.
 
 ## Verification commands
 ```bash
 make check
-make test-one F=controller S=ledger
+make test-one F=controller S=ledger,launch,recovery
 make test
 ```
 
 ---
 
-## D-1 — Make the diagnostic footer pathless and correct for holds and escalations
+## D-1 — Make the diagnostic footer pathless, give each stop a working next step, and bound the note
 **Why first:** it is the only step. The footer leak recurs on every controller hold or
-escalation, and its `Retry:` line misleads the approver.
+escalation, its `Retry:` line misleads the approver, and notes can exceed their budget.
 
 **Approach:**
-- **Context argument:** in `scripts/lib/ledger.pl`, give the `diagnostic` command and
-  `diagnostic_note` a required sixth argument, `hold` or `escalation`.
-- **Footer:** replace the path list (`:436,450,456`) and the `Retry:` construction
-  (`:461-471`) with the Interface's footers. Use only the plan ID, the run path, the
-  verify-record SHA and the fixed layout words.
-- **Budget:** count every part of the note, and clip the warnings line to what remains.
-  Never cut the footer.
-- **Callers:** in `scripts/lib/controller.sh`, give `controller_diagnostic` the context
-  argument. `controller_hold` passes `hold`, and the decision path (`:582`) passes
-  `escalation`.
-- **Leave alone:** `redact`, `comment-redact`, `output_tail`, `store_*`, `handoff.sh`,
-  `journal-comment.sh` and replay.
+- **`ledger.pl`:**
+  - **Context argument:** give `diagnostic` and `diagnostic_note` the required context
+    argument.
+  - **Footer:** replace the path list (`:436,450,456`) and `Retry:` construction
+    (`:461-471`) with the Interface footers.
+  - **Budget:** replace the share computation (`:472-484`) with the five budget rules,
+    and fail rather than print more than 3,200 bytes.
+- **`controller.sh`:** pass the context: `hold` from `controller_hold`, `escalation` from
+  the decision path (`:582`).
+- **`andon.sh`:** extend the hold facts line (`:132-133`) with the `Clear:` command, using
+  `$issue` and `$id`.
+- **Leave alone:** `redact`, `output_tail`, `store_*`, `handoff.sh`, `journal-comment.sh`,
+  `status` and replay.
 
-**Test:** Extend the controller `ledger` scenario in `scripts/tests/controller.sh`, near the
-diagnostic assertions (`:2379`, `:2533`, `:2567-2579`). Capture posted bodies with the mock
-`--body-file` hook (`:2358`). Cover acceptance scenarios 1-6 in order, failure paths
-first. Run the footer commands against the fixture's own handoff and status. Add each new
-`fail` message to `scripts/tests/assertion-additions.txt`. Update assertions that expect the
-old `Ledger:` or `Retry:` text, including `'hold-clear --as approver'` at `:2379`.
+**Test:** Cover scenarios 1, 2 and 5 in the controller `ledger` scenario, next to the
+existing diagnostic assertions (`:2379`, `:2533`, `:2567-2579`). Cover 3, 4 and 6 in the
+`recovery` scenario's stubbed-forge fixtures. Update the `launch` scenario's assertions on
+the old footer (`:2379` expects `'hold-clear --as approver'`, and its `handoff_transaction`
+stub is at `:2358`). Order the failure paths first. Add each new `fail` message to
+`scripts/tests/assertion-additions.txt`.
 
-**DoD:** Hold and escalation footers contain no host path. Each footer's command works
-as pasted from its workflow state. The note stays within 3,200 bytes with the footer
-intact. Nothing outside the footer and the budget changes.
-`make test-one F=controller S=ledger` and `make check` pass.
-**Verify:** `make test-one F=controller S=ledger`
+**DoD:** Hold and escalation footers contain no host path. The escalation footer's
+command and the hold's `Clear:` command each work as pasted from their workflow state.
+Every note is at most 3,200 bytes, with its footer intact and an accurate omission count.
+Stored decisions replay unchanged. Markers and packet fields of new decisions are
+unchanged. `make test-one F=controller S=ledger,launch,recovery` and `make check` pass.
+**Verify:** `make test-one F=controller S=ledger,launch,recovery`
 **Risks:**
-- An ask outside `executing` or `reviewing` builds an escalation note and then a hold
-  (`controller.sh:582-585`). The hold wraps the first note as its cause, clipped to 300
-  bytes. The posted footer must be the hold's. Scenario 4 covers a hold, and the executor
-  should assert this path too.
-- `status` must run where the fixture's ledger and journal are readable. Use the
-  fixture's own invocation, not a real forge.
-**Red-first:** `scripts/self-test.sh --only controller --scenario ledger` — scripts/self-test.sh scripts/tests/controller.sh
-**Commit:** `Make the diagnostic footer pathless and correct for holds and escalations`
+- Holds that humans open also gain the `Clear:` facts line. Check that no reader parses
+  hold facts lines; today only marker lines are parsed (`andon.sh:29-30`, `journal_marker_line`).
+- The wrapped hold in scenario 4 nests a 300-byte clip of the escalation note in its
+  cause. That clip may contain part of the old escalation `Next:` text, so the assertion
+  should read the hold's own footer.
+**Red-first:** `scripts/self-test.sh --only controller --scenario ledger,launch,recovery` — scripts/self-test.sh scripts/tests/controller.sh
+**Commit:** `Make the diagnostic footer pathless, give each stop a working next step, and bound the note`
 
 ---
 
