@@ -438,8 +438,11 @@ Config changes what replay and gates mean, so it waits for its tier contract.
 - [ ] **Below-threshold findings default.** `comment` or `follow-up-issue`?
 - [ ] **GitLab.** A near-term need, or after 1.0?
 - [ ] **Notification channel** after desktop: ntfy, a webhook, or an issue mention?
-- [ ] **Visibility default** for new adoptions, and acceptance of the host fingerprint as a
+- [x] **Visibility default** for new adoptions, and acceptance of the host fingerprint as a
       required, pseudonymous field in public mode.
+      *Decided 2026-11-29: no visibility mode. Controller comments always conceal the
+      host's literal roots (`feature-diagnostic-hygiene.md`), so no default is needed.
+      The host fingerprint stays as a required, pseudonymous field.*
 - [ ] **Budget modes (K).** Accept the defaults and the policy-hash cache rule? Should
       adopters' CI start at `warn` until they calibrate their ceilings?
       *Partly decided 2026-11-26: CI wall time defaults to `warn`

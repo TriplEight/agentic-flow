@@ -5,8 +5,8 @@
 > controller comments still post absolute checkout paths: the #239 escalation did on
 > 2026-11-28. This conceals the controller host's real roots in every comment the
 > controller posts, including replayed ones, always, with no visibility mode. Draft 2
-> answers the five findings of the draft-1 review. Next: owner decisions, then approval
-> and `plan-to-issues`.
+> answers the five findings of the draft-1 review. The owner settled its three decisions on
+> 2026-11-29. Next: owner approval, then `plan-to-issues`.
 
 # Feature — Diagnostic hygiene for forge comments
 
@@ -163,14 +163,15 @@ Bounds: at most 12 literals, each replaced over input already capped at `$MAX_LI
 
 ## Open questions
 
-- [BLOCKING] Accept Option A, and move `repo.visibility`, the standing scan and
-  `publish prepare` to the backlog? This settles the roadmap's *Visibility default*
-  decision as moot.
-- [BLOCKING] Accept the host fingerprint (`host=`, 12 hex) as a required, pseudonymous
-  field that stays in public comments?
-- [BLOCKING] Station text inside a controller-posted comment (the ask, the summary,
-  Evidence bullets) gets the same root tokens at posting. The ledger keeps the original
-  words. Accept that, given the roadmap's "never redact the ask body"?
+- *Decided 2026-11-29 (owner):* Option A is accepted. `repo.visibility`, the standing
+  scan and `publish prepare` move to the backlog. That makes the roadmap's
+  *Visibility default* decision moot.
+- *Decided 2026-11-29 (owner):* the host fingerprint (`host=`, 12 hex) stays in public
+  comments as a required, pseudonymous field.
+- *Decided 2026-11-29 (owner):* station text inside a controller-posted comment (the
+  ask, the summary, Evidence bullets) gets the root tokens when posted. The ledger keeps
+  the original words. This narrows the roadmap's "never redact the ask body" to literal
+  host roots only.
 - Clean up comments already posted? The #239 escalation and any controller notes since
   the 2026-11-23 scan carry paths. The owner can run `scripts/publish-scan.sh --surface github`
   to list them. GitHub keeps edit history.
