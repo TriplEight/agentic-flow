@@ -5,7 +5,7 @@
 > the controller's diagnostic footer posts absolute checkout paths: the #239 escalation did
 > on 2026-11-28. This makes the footer pathless, gives escalations and holds next steps
 > that work as pasted, and bounds the note. The scope is footer-only by owner decision
-> (2026-11-30). Draft 5 answers the round-4 review. Next: owner approval, then
+> (2026-11-30). Draft 6 answers the round-5 review. Next: owner approval, then
 > `plan-to-issues`.
 
 # Feature — Diagnostic hygiene for forge comments
@@ -60,16 +60,19 @@ decisions, replay, markers and station packets must not change.
 
 - **Footer:** names only identifiers and the fixed local layout.
 - **Escalation footer:** gives `resume … --body-file answer.md`.
-- **Hold footer:** says to resolve the cause, then run the clear command on the hold's
-  own facts line. `andon.sh` adds that command, with the real hold ID, when it renders
-  the hold. That is the only place the ID exists, and it needs no cache.
+- **Hold footer:** says to resolve the cause, then run the clear command shown in the
+  comment. `andon.sh` adds that command on its own line, with the real hold ID, when it
+  renders the hold. That is the only place the ID exists, and it needs no cache.
+- **One context per stop:** the controller picks `hold` or `escalation` before it formats
+  the note, and formats it once. An ask outside `executing` or `reviewing` passes the
+  station's question, not a prebuilt escalation note, to `controller_hold`.
 - **Budget:** reserves the footer first. Sections are kept in formatter order while they
   fit, and an omission line counts the rest.
 
 - Pros: every next step is exact and works from any checkout. It doesn't touch `redact`,
   tails, stored decisions, replay or packets.
-- Cons: every hold comment, including holds that humans open, gains one facts-line
-  command. That line is not a marker, so no parser reads it.
+- Cons: every hold comment, including holds that humans open, gains a two-line clear
+  block. It is not a marker, so no parser reads it.
 
 ### Option B — Point holds at `status` (draft 4)
 
@@ -90,7 +93,10 @@ None needed.
 ledger.pl  diagnostic <plan> <run> <issue> <cause-file> <records-file> <hold|escalation>
            (a sixth, required argument; any other value fails, and nothing is printed)
 controller.sh  controller_diagnostic <issue> <run> <cause-file> <hold|escalation>
-           controller_hold passes "hold"; the decision path (:582) passes "escalation"
+           controller_hold passes "hold"; the decision path (:579-585) decides first:
+             ask in executing/reviewing, or the bounce cap -> one "escalation" note
+             ask in any other state -> controller_hold with the question (decision-cause)
+               as its note, so the only note built is the "hold" one
 
 footer, both contexts:
   Local evidence: ledger/<plan>.jsonl and ledger/runs/<run path>/ under the Git common dir's agentic-flow/
@@ -99,10 +105,12 @@ footer, escalation:
   Next: write your decision to answer.md, then run:
   scripts/agentic-flow handoff <issue> resume --as approver --body-file answer.md
 footer, hold:
-  Next: resolve the cause above, then run the Clear command on this comment's facts line.
+  Next: resolve the cause above, then run the clear command below.
 
-andon.sh hold rendering, facts line (every hold):
-  Issue: #<issue> · Reason: <reason> · Clear: scripts/agentic-flow handoff <issue> hold-clear --as approver --hold-id <id>
+andon.sh hold rendering (every hold), after the note, as two lines of their own:
+  To clear this hold, run:
+  scripts/agentic-flow handoff <issue> hold-clear --as approver --hold-id <id>
+  (the facts line `Issue: #N · Reason: R` is unchanged)
 
 budget (3,200 bytes in all):
   1. reserve the footer, then the header (cause already clipped to 300 bytes)
@@ -194,9 +202,15 @@ is stubbed), and read the comment body passed to the stub.
    - an ask outside `executing` or `reviewing`, which wraps an escalation note in a hold
      (`controller.sh:582-585`).
 
-   Each posted comment's footer is the hold footer: no host path, no `resume`, no `<`. Its
-   facts line carries `Clear: scripts/agentic-flow handoff <issue> hold-clear --as approver --hold-id <id>`,
-   with the ID from the comment's hold marker. Running that line as posted clears the hold.
+   For each, the complete posted comment:
+   - contains exactly one `Next:` line, the hold's;
+   - contains no `resume`, no host path, no `decision.md` and no `<`;
+   - has a line made up only of
+     `scripts/agentic-flow handoff <issue> hold-clear --as approver --hold-id <id>`, with
+     the ID from the comment's hold marker.
+
+   The test extracts that exact line from the posted body and runs it under `bash`. The
+   hold clears.
 5. **Layout hint.** Both footers name `ledger/<plan>.jsonl` and `ledger/runs/<run path>/`
    with the real identifiers. A plan ID such as `release.local` appears unchanged.
 6. **What must not move.**
@@ -204,16 +218,18 @@ is stubbed), and read the comment body passed to the stub.
      `body_sha256` is unchanged.
    - In a newly generated decision, the transition, review and run markers and the packet
      fields that the next station decodes equal those of the pre-change render.
-   - When no section is omitted, the header and every section excerpt are unchanged. Only
-     the footer differs.
+   - The header is unchanged. Excerpts may be shorter under the new budget, but:
+     - kept sections stay in formatter order;
+     - each excerpt is within its line cap;
+     - each excerpt ends with its source's last line, so trailing evidence is kept.
 
 ## Invariants
 
-- Only the footer, the budget, the `diagnostic` context argument and the hold facts line
-  change. `redact`, `comment-redact`, `output_tail`, tails, stored decisions, replay,
+- Only the footer, the budget, the `diagnostic` context argument, the wrapped-ask hold
+  note and the hold clear block change. `redact`, `comment-redact`, `output_tail`, tails, stored decisions, replay,
   markers and packets do not.
-- Every command line in a footer or facts line can be pasted as written, and contains no
-  `<` or `>`.
+- Every command sits on a line of its own, can be pasted as written, and contains no `<`
+  or `>`. A posted stop contains exactly one `Next:` line.
 - A note never exceeds 3,200 bytes, and its footer is never cut.
 
 ```agentic-flow-plan
@@ -254,10 +270,12 @@ escalation, its `Retry:` line misleads the approver, and notes can exceed their 
     (`:461-471`) with the Interface footers.
   - **Budget:** replace the share computation (`:472-484`) with the five budget rules,
     and fail rather than print more than 3,200 bytes.
-- **`controller.sh`:** pass the context: `hold` from `controller_hold`, `escalation` from
-  the decision path (`:582`).
-- **`andon.sh`:** extend the hold facts line (`:132-133`) with the `Clear:` command, using
-  `$issue` and `$id`.
+- **`controller.sh`:** pass the context: `hold` from `controller_hold`. In the decision
+  path (`:579-585`), decide hold or escalation first. Build the escalation note only for
+  an escalation. For an ask outside `executing` or `reviewing`, pass
+  `$CT_TMP/decision-cause` to `controller_hold` instead of a prebuilt note.
+- **`andon.sh`:** after the hold note (`:129-133`), render the two-line clear block, with
+  the command alone on its line, using `$issue` and `$id`.
 - **Leave alone:** `redact`, `output_tail`, `store_*`, `handoff.sh`, `journal-comment.sh`,
   `status` and replay.
 
@@ -268,18 +286,19 @@ the old footer (`:2379` expects `'hold-clear --as approver'`, and its `handoff_t
 stub is at `:2358`). Order the failure paths first. Add each new `fail` message to
 `scripts/tests/assertion-additions.txt`.
 
-**DoD:** Hold and escalation footers contain no host path. The escalation footer's
-command and the hold's `Clear:` command each work as pasted from their workflow state.
+**DoD:** Hold and escalation footers contain no host path. Each posted stop has exactly
+one applicable `Next:` line. The escalation command and the hold clear command each sit
+on their own line and work as pasted from their workflow state.
 Every note is at most 3,200 bytes, with its footer intact and an accurate omission count.
 Stored decisions replay unchanged. Markers and packet fields of new decisions are
 unchanged. `make test-one F=controller S=ledger,launch,recovery` and `make check` pass.
 **Verify:** `make test-one F=controller S=ledger,launch,recovery`
 **Risks:**
-- Holds that humans open also gain the `Clear:` facts line. Check that no reader parses
-  hold facts lines; today only marker lines are parsed (`andon.sh:29-30`, `journal_marker_line`).
-- The wrapped hold in scenario 4 nests a 300-byte clip of the escalation note in its
-  cause. That clip may contain part of the old escalation `Next:` text, so the assertion
-  should read the hold's own footer.
+- Holds that humans open also gain the clear block. Check that no reader parses hold
+  bodies outside marker lines. Today only marker lines are parsed (`andon.sh:29-30`,
+  `journal_marker_line`).
+- If `journal_summary` reflows or clips the hold note, render the clear block outside
+  it, so the command line survives intact.
 **Red-first:** `scripts/self-test.sh --only controller --scenario ledger,launch,recovery` — scripts/self-test.sh scripts/tests/controller.sh
 **Commit:** `Make the diagnostic footer pathless, give each stop a working next step, and bound the note`
 
