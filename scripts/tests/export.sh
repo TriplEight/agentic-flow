@@ -413,9 +413,9 @@ SH
 
     init_fixture keep
     printf '# Local guidance\n' > "$target/CLAUDE.md"
-    cp "$SOURCE_FIXTURE/templates/harness/Makefile" "$target/Makefile"
+    cat "$SOURCE_FIXTURE/templates/harness/Makefile" > "$target/Makefile"
     "$SOURCE_FIXTURE/scripts/render-stack-profile.sh" node "$target/Makefile"
-    cp "$target/Makefile" "$TMP/init-kept-makefile"
+    kept_makefile_sum=$(cksum < "$target/Makefile")
     init_terminal -- "$claude_only" n "$claude" k "$makefile" k "$setup_scope" '' \
       'executor CLI (' manual 'reviewer CLI (' manual 'review.max_bounces —' '' \
       'review.block_at —' '' 'andon.station-infrastructure —' '' 'Run the station probes now?' n
@@ -424,7 +424,7 @@ SH
       git -C "$target" show :.agentic-flow-roles | grep -Fq $'reviewer\tmanual\t' ||
       fail 'interactive init did not complete setup after promoting the adoption'
     grep -Fxq '# Local guidance' "$target/CLAUDE.md" &&
-      cmp -s "$target/Makefile" "$TMP/init-kept-makefile" || fail 'init keep changed existing contracts'
+      [ "$(cksum < "$target/Makefile")" = "$kept_makefile_sum" ] || fail 'init keep changed existing contracts'
     (
       # shellcheck disable=SC1091 # Use the manifest's expanded destinations.
       . "$SOURCE_FIXTURE/scripts/lib/payload-apply.sh"
@@ -459,8 +459,8 @@ SH
         grep -Fq 'This project opts out of the default two-agent split' "$target/$path" \
         || fail "init did not render the project name and Claude-only block in $path"
     done
-    cp "$SOURCE_FIXTURE/templates/harness/Makefile" "$TMP/init-expected-makefile"
-    cp "$SOURCE_FIXTURE/templates/ci/ci.yml" "$TMP/init-expected-ci"
+    cat "$SOURCE_FIXTURE/templates/harness/Makefile" > "$TMP/init-expected-makefile"
+    cat "$SOURCE_FIXTURE/templates/ci/ci.yml" > "$TMP/init-expected-ci"
     "$SOURCE_FIXTURE/scripts/render-stack-profile.sh" node "$TMP/init-expected-makefile" --ci "$TMP/init-expected-ci"
     cmp -s "$TMP/init-expected-makefile" "$target/Makefile" &&
       cmp -s "$TMP/init-expected-ci" "$target/templates/ci/ci.yml" \
@@ -507,7 +507,7 @@ SH
     grep -Fxq '# Merged guidance' "$target/CLAUDE.md" &&
       grep -Fxq '# Local agents' "$target/AGENTS.md" \
       || fail 'init changed files whose candidates were deleted by hand'
-    cp "$SOURCE_FIXTURE/templates/harness/CLAUDE.md" "$TMP/init-upstream-original"
+    cat "$SOURCE_FIXTURE/templates/harness/CLAUDE.md" > "$TMP/init-upstream-original"
     printf '# Changed upstream guidance\n' >> "$SOURCE_FIXTURE/templates/harness/CLAUDE.md"
     for resumed_target in "$target" "$TMP/init-mixed"; do
       "$SOURCE_FIXTURE/scripts/export.sh" "$resumed_target" > "$log"
@@ -525,7 +525,7 @@ SH
     if grep -Fq "$menu" "$log"; then fail 'terminal init --yes opened the walk'; fi
     if grep -Fq "$setup_scope" "$log"; then fail 'terminal init --yes opened setup'; fi
     grep -Fq "$setup_hint" "$log" || fail 'terminal init --yes omitted the setup hint'
-    cp -p "$target/scripts/doctor.sh.agentic-new" "$target/scripts/doctor.sh"
+    cat "$target/scripts/doctor.sh.agentic-new" > "$target/scripts/doctor.sh"
     init_yes
     init_pending
     assert_file "$target/scripts/doctor.sh.agentic-new"
@@ -541,7 +541,7 @@ SH
     for path in .claude/settings.json .codex/hooks.json; do
       grep -Fq "merge by hand: $path" "$log" || fail "init did not require a hand merge of $path"
       printf '{}\n' | cmp -s - "$target/$path" || fail "init modified guard registration $path"
-      cp "$target/$path.agentic-new" "$target/$path"
+      cat "$target/$path.agentic-new" > "$target/$path"
       rm "$target/$path.agentic-new"
     done
     if grep -Fq "$menu" "$log"; then fail 'init prompted for a hand-only guard registration'; fi
