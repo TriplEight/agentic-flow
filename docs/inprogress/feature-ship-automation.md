@@ -1,7 +1,7 @@
 <!-- TRIAGE (first pass · 2026-11-30) -->
 > **Type:** Feature · **Status:** 🟦 Proposal
 > **Assurance:** Strict
-> A new `approver-ship` command lets the approver push the plan branch, finish close-out after green CI, and merge non-default bases, using only the approver App's token after a server-side guard. A head that adds exactly one close-out commit is attested automatically, so no reviewer final approval is needed. `ship` stays the human's. Permissions are project keys asked by `setup` and read from the default branch. Revised three times after review on 2026-11-30; draft for approval; nothing is executed.
+> A new `approver-ship` command lets the approver push the plan branch, finish close-out after green CI, and merge non-default bases, using only the approver App's token after a server-side guard. A head that adds exactly one close-out commit is attested automatically, so no reviewer final approval is needed. `ship` stays the human's. Permissions are project keys asked by `setup` and read from the default branch. Revised four times after review on 2026-11-30; draft for approval; nothing is executed.
 
 # Feature — Approver-driven shipping
 
@@ -82,15 +82,21 @@ as stacked phase branches. Which of these the approver may do should be chosen i
    continues only if the remote branch already has the head (the human pushed with `ship`),
    and otherwise stops with that instruction. `human` for merge means it prints the human
    merge line.
-4. **Lift for the planner's adapter.** `approver-ship` is denied in every adapter by
-   default. A new `config/command-policy-lifts.tsv` lifts it for `.claude/settings.json`
-   only, when `ship.push` *or* `ship.merge` is `approver` in the checkout. The lift is
-   convenience only: a wrongly lifted adapter reaches a command whose authority still comes
-   from the server. A preserved, customized policy may lack the new deny rows while its
-   upgrade candidate is pending. So `approver-ship` first checks that every rendered
-   non-planner policy denies it: the station profiles, the Codex rules and the OpenCode
-   agent. If any does not, it refuses before any call, so the command is unusable until
-   the denies are active.
+4. **Built-in denies, lifted only for the planner's adapter.** The `approver-ship` deny
+   rows are built into `command_policy_load`. They are not rows of the customizable
+   `config/command-policy.tsv`, so they are always loaded, whatever an adopter's preserved
+   table says. A new `config/command-policy-lifts.tsv` lifts them for
+   `.claude/settings.json` only, when `ship.push` *or* `ship.merge` is `approver` in the
+   checkout. The lift is convenience only: a wrongly lifted adapter reaches a command whose
+   authority still comes from the server.
+
+   Station enforcement reuses the launcher. `launch_policy_check` (`launch.sh:187-193`)
+   already refuses to launch a station whose profile does not carry the loaded policy, and
+   the loaded policy now includes the built-in rows. So after an upgrade, a stale station
+   profile cannot launch until it is re-rendered. Launched stations also run sandboxed
+   with network access disabled (`launch.sh:170-183`, `:196`). An interactive non-planner
+   session that started before the re-render keeps the policy it loaded; that is an
+   accepted risk.
 5. **The default-branch guard, on the ref-changing token.** The guard protects every use of
    a contents-write token, and those are used only to push and merge. Metadata writes
    cannot change a ref, so they are not guarded: PR creation, the PR body, and the tracker
@@ -107,12 +113,22 @@ as stacked phase branches. Which of these the approver may do should be chosen i
    A `--check-guard` mode runs only mint and guard, so the owner can verify the live
    response with the real installation token before enabling the keys.
 6. **Merge only into the approved base.** Re-read the PR. Its base must equal the brief's
-   base, which must not be the default branch. Then merge with `sha=<head>`. GitHub cannot
-   bind the base in the merge request. So after the merge, `approver-ship` re-reads the PR:
-   a base other than the approved one is reported as an incident with a desktop alert, and
-   the exit is non-zero. That residual window is accepted below.
-7. **Resumable.** If a merged PR at the head on the approved base exists, `approver-ship`
-   reports done. If the tracker is closed, it re-runs `pre-merge` and goes to the merge phase.
+   base, which must not be the default branch. Before sending the merge, `approver-ship`
+   appends a `merge-attempt` record to the plan's local ledger (in the Git common dir,
+   outside any branch). The record holds the PR number, head and approved base. Then it
+   merges with `sha=<head>`. GitHub cannot bind the base in the merge request, so every
+   result is reconciled by PR number, not by branch:
+   - merged into the approved base: done;
+   - merged into another base: an **incident**, with a desktop alert and a non-zero exit;
+   - still open and not merged: the attempt resolved without a merge, and a retry is
+     allowed;
+   - unreadable: **unknown**.
+
+   An attempt that is unknown or an incident blocks every further merge of that PR. A
+   rerun reconciles the open attempt first. The residual race is accepted below.
+7. **Resumable.** A rerun first reconciles any open `merge-attempt`. Otherwise, a merged PR
+   at the head on the approved base means done. If the tracker is closed, it re-runs
+   `pre-merge` and goes to the merge phase.
 
 ### Option B — let the controller run `approver-ship` after "ready to ship"
 
@@ -146,7 +162,9 @@ No change.
   - the App can still write other branches, tags and releases;
   - a retarget between `approver-ship`'s base read and GitHub's merge is detected and
     reported, but not prevented. Only repository writers can retarget, and stations have
-    `gh` denied.
+    `gh` denied;
+  - an interactive Codex or OpenCode session started before an upgrade's re-render keeps
+    its loaded policy until restarted.
 
 ## Review corrections (2026-11-30)
 
@@ -164,8 +182,10 @@ No change.
 | 2 | Merge-only blocked by policy | The lift applies when either key is `approver`; with human push, `approver-ship` resumes only from a pushed head |
 | 2 | Guard order | Mint, guard with that token, mutate with it |
 | 3 | App token cannot read private CI | A read token with `actions:read` for `ship_ci` and the lifecycle subprocess; `--check-guard` also reads runs; a private-adopter check in the DoD |
-| 3 | Preserved policy lacks the new denies | `approver-ship` refuses unless every non-planner rendered policy denies it; test with the candidate pending |
+| 3 | Preserved policy lacks the new denies | (superseded in round 4) |
 | 3 | Guard scope unclear | The guard covers contents-write tokens (push, merge); metadata writes use the approver set; a preflight guard runs before any write; handoff refuses ambient fallback |
+| 4 | Self-check sees files, not the caller's loaded policy | Built-in deny rows loaded regardless of the customized table; the existing launcher policy check refuses stale station profiles; the self-check is removed; a station launch is tested with the candidate pending |
+| 4 | Timeout hides a wrong-base merge | A ledger `merge-attempt` record is reconciled by PR number; wrong base is an incident; unknown or incident blocks further merges; retarget-plus-timeout test |
 
 ## Interface (before the implementation)
 
@@ -177,7 +197,8 @@ config/config-keys.tsv
   ship.push   project  human|approver  human  who pushes the plan branch
   ship.merge  project  human|approver  human  who merges PRs into non-default bases
 
-config/command-policy.tsv: new deny rows (scripts/, ./scripts/, bare, rtk proxy) for approver-ship
+command_policy_load: appends built-in deny rows for approver-ship (scripts/, ./scripts/,
+  bare, rtk proxy) after the table; the table format and contents are unchanged
 config/command-policy-lifts.tsv (new; core/preserve)   prefix  lift
   each approver-ship row twice: ship.push=approver and ship.merge=approver (any match lifts)
 
@@ -188,7 +209,12 @@ identity_token <root> approver [--check] --contents-write     # today's set, con
 
 handoff_identity: AGENTIC_REQUIRE_IDENTITY=<role> turns "no identity" (6) into 5
 
-approver-ship start: policy self-check -> authority -> preflight guard -> phases
+approver-ship start: reconcile open merge-attempt -> authority -> preflight guard -> phases
+
+ledger records (plan ledger, kind=ship):
+  merge-attempt {pr, head, base}   appended before the merge request
+  merge-result  {pr, outcome: merged|not-merged|incident|unknown}
+  an attempt without a merged/not-merged result blocks further merges of that PR
 ship_authority <key> -> approver | human | unknown     # default branch, read token
 ship_guard <token> -> 0 | refuse
   GET rules/branches/<default>: some rule type=update with a ruleset_id;
@@ -221,7 +247,7 @@ after the fact.
 | Any approver mint | exit 5, no fallback | refuse | n/a |
 | Workflow runs with the read token | exit 5 | exit 5; a 404 names Actions: read | n/a |
 | HTTPS push | fail; a rerun skips the push when the remote has the head | n/a | as today |
-| Merge | fail; a rerun finds the merged PR or merges | fail | post-merge base re-read |
+| Merge | reconcile by PR number; unknown blocks further merges | same | wrong base is an incident and blocks |
 
 Bounds: listings are capped at 100 and must fit one page. Every `gh`/`curl` call uses
 `review_bounded`/`bounded_gh`. Each token is minted per mutation.
@@ -264,15 +290,16 @@ and each scenario asserts the log exactly.
 7. **Lift.** Each of `ship.push=approver` and `ship.merge=approver`, alone, lifts only the
    `approver-ship` rows from `.claude/settings.json`. `ship` stays denied everywhere. A
    lifts row with a bad key or value fails to load.
-8. **Customized upgrade.** A preserved custom three-column table plus the new lifts file
-   renders. Doctor reports the missing `approver-ship` deny rows as an unresolved
-   candidate. While the candidate is pending:
-   - the rendered station profiles, Codex rules and OpenCode agent are asserted to lack
-     the deny;
-   - `approver-ship` refuses with exit 3, naming the candidate, and the mutation log
-     stays empty.
-
-   After the candidate is merged and rendered, `approver-ship` proceeds.
+8. **Customized upgrade.** An adopter with a customized `command-policy.tsv` (an extra
+   deny row) and customized station profiles upgrades. Both are preserved, with candidates
+   pending.
+   - Before re-rendering: a controller launch of each station refuses with "station
+     command policy missing or drifted", and no station process starts.
+   - After `render-command-policy.sh`: every station profile, the Codex rules and the
+     OpenCode agent deny `approver-ship` and keep the custom row. A station launched in
+     that state carries both denies, and its loaded profile is asserted by the launch
+     fixture.
+   - The candidate stays pending throughout.
 9. **Authority.** Mutation logs for each case:
    - the branch says `approver` and the server says `human`, with the remote lacking the
      head: no mutations; the exit says the human pushes;
@@ -305,10 +332,16 @@ and each scenario asserts the log exactly.
 12. **Base.** Two cases:
     - The PR moved from `phase-x` to `phase-y` before the fresh read: refused, no merge.
     - The stub retargets the PR between the read and the merge: the merge happens. The
-      post-merge read reports an incident, the exit is non-zero, and no "merged" claim is
-      printed.
-13. **Resume.** A merge that fails before acceptance is retried on rerun. A merge that times
-    out after acceptance is found on rerun, which exits 0 without merging again.
+      by-number reconcile reports an incident, the exit is non-zero, and no "merged" claim
+      is printed.
+13. **Resume.** Four cases:
+    - A merge refused before acceptance resolves as not-merged, and a rerun retries it.
+    - A merge that times out after acceptance into the approved base is reconciled on
+      rerun as done, with no second merge.
+    - **Retarget plus timeout:** the stub retargets to `phase-y`, accepts the merge, then
+      times out. The rerun reconciles PR `<n>` by number, reports the incident, and makes
+      no merge call. Later reruns keep reporting it.
+    - While the PR read fails, the attempt stays unknown, and reruns make no merge call.
 14. **Setup.** `setup` prompts for both keys, re-renders, and says values take effect from
     the default branch.
 
@@ -317,7 +350,8 @@ and each scenario asserts the log exactly.
 - No agent adapter can run `ship`. `approver-ship` never uses ambient credentials.
 - Every contents-write token is minted for exactly one push or merge, and used only after
   a guard passes on that token. No other `approver-ship` write can change a ref.
-- `approver-ship` never runs while a non-planner rendered policy lacks its deny.
+- No station launches with a profile that lacks the built-in `approver-ship` denies.
+- At most one merge request per PR is unresolved, and an incident is never retried.
 - Attestation never accepts what it cannot prove.
 - `config/command-policy.tsv`'s format is unchanged. Bash 3.2 compatible.
 
@@ -350,6 +384,7 @@ make test-one F=lifecycle
 make test-one F=controller S=ship
 make test-one F=hooks
 make test-one F=upgrade
+make test-one F=stations S=launch
 make test
 ```
 
@@ -387,11 +422,13 @@ when stacked. Other heads behave as today.
 
 **Approach:**
 - **`config/config-keys.tsv`:** add `ship.push` and `ship.merge`.
-- **`config/command-policy.tsv`:** add the `approver-ship` deny rows, mirroring `ship`'s
-  prefixes.
+- **`command-policy.sh`:** `command_policy_load` appends the built-in `approver-ship` deny
+  rows, mirroring `ship`'s prefixes, after validating the table. The renderers, the
+  probes and `command_policy_profile` see them like any row, so `launch_policy_check`
+  enforces them unchanged. `config/command-policy.tsv` is not edited.
 - **`config/command-policy-lifts.tsv`:** new file. Add it to `config/payload.tsv` as `core`,
   `preserve`, `export`.
-- **`command-policy.sh`:** add a lifts loader that validates key, tier and value. A row
+- **Lifts:** add a lifts loader that validates key, tier and value. A row
   lifts when any of its prefix's lifts match. Lifts never apply to `ship` prefixes, and a
   lift naming a `ship` row fails to load. Doctor reports lifts whose prefix is absent from
   the policy.
@@ -402,7 +439,8 @@ when stacked. Other heads behave as today.
 - **Docs:** CLAUDE.md and AGENTS.md station paragraphs and `templates/harness/` twins, and
   METHODOLOGY.md §8.
 
-**Test:** scenarios 6-8 and 14 in `hooks` and `upgrade`.
+**Test:** scenarios 6, 7 and 14 in `hooks` and `upgrade`; scenario 8 in `upgrade` and the
+`stations` `launch` tag.
 
 **DoD:** `approver-ship` is denied everywhere by default, and lifted only for Claude's
 project adapter. `ship` is never lifted.
@@ -422,8 +460,8 @@ project adapter. `ship` is never lifted.
   with its own exact validated set.
 - **`handoff.sh`:** `handoff_identity` honors `AGENTIC_REQUIRE_IDENTITY`.
 - **`ship.sh`:** add the `approver-ship` dispatch, sharing `ship`'s phases. Refuse without an
-  approver identity. Startup order is the policy self-check, then `ship_authority` and the
-  preflight guard (per the Interface), then the phases. Token use:
+  approver identity. Startup order is `ship_authority`, then the preflight guard (per the
+  Interface), then the phases. Token use:
   - `ship_ci` and the lifecycle subprocess get a read token through `GH_TOKEN`;
   - PR create and edit, and close-out's handoff, use the approver set, with
     `AGENTIC_REQUIRE_IDENTITY=approver` exported.
@@ -442,7 +480,7 @@ project adapter. `ship` is never lifted.
   updates; bypass only repository admins, pull-request mode; never the App), and the
   `--check-guard` verification. Update METHODOLOGY.md §1 and §6.
 
-**Test:** scenarios 8 (self-check), 9-11 and 15 under the controller `ship` tag.
+**Test:** scenarios 9-11 and 15 under the controller `ship` tag.
 
 **DoD:** every approver push follows mint → guard → push on one token. No ambient
 credential is reachable from `approver-ship`, and CI evidence reads use the read token.
@@ -464,12 +502,19 @@ credential is reachable from `approver-ship`, and CI evidence reads use the read
   one candidate is an error.
 - **Phases:** if the tracker journal is `closed`, skip prep, the close-out loop and `finish`,
   and run `ship_lifecycle pre-merge`.
-- **Merge:** when merge is `approver` and `SHIP_BASE` is not the default branch, re-read the
-  PR, and refuse unless its base equals `SHIP_BASE`. Mint, guard, then merge through the
-  REST endpoint with `sha=SHIP_HEAD`. Re-read the PR. If it merged into another base,
-  report an incident with a desktop alert, exit 1, and claim no success. If the merge is
-  refused, report it and print the human line. When merge is `human` or the base is the
-  default branch, print the human line.
+- **Reconcile:** at startup, find the plan ledger's latest `merge-attempt` without a
+  resolving `merge-result`. Read that PR by number and append the outcome per the
+  approach. An incident or unknown outcome stops the run before any phase. Use
+  `ledger_ship` for both records.
+- **Merge:** when merge is `approver` and `SHIP_BASE` is not the default branch, re-read
+  the PR, and refuse unless its base equals `SHIP_BASE`. Then:
+  1. mint, and guard with that token;
+  2. append the `merge-attempt` record;
+  3. merge through the REST endpoint with `sha=SHIP_HEAD`;
+  4. whatever the response, reconcile by number and append the `merge-result`.
+
+  If the merge was refused, report it and print the human line. If merge is `human` or the
+  base is the default branch, print the human line.
 - **Docs:** CLAUDE.md, AGENTS.md and their templates; METHODOLOGY.md §1's Human row; a
   CHANGELOG entry; the accepted-risk entry text for close-out.
 
@@ -479,7 +524,8 @@ credential is reachable from `approver-ship`, and CI evidence reads use the read
 every phase. A default-branch PR is never merged by `approver-ship`.
 **Verify:** `make test-one F=controller S=ship`
 **Risks:**
-- A timeout can hide a completed merge; only the merged-PR lookup decides.
+- A timeout can hide a completed merge, possibly into another base; only the by-number
+  reconcile decides, and the ledger record survives a crash between request and result.
 **Red-first:** none
 **Commit:** `Merge the approved non-default base from approver-ship and resume after close-out`
 
