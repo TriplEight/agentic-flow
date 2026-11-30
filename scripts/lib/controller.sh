@@ -192,11 +192,11 @@ controller_foreign() {
     fi
   done <<< "$foreign"
 }
-controller_diagnostic() { # issue run cause-file -> bounded note
+controller_diagnostic() { # issue run cause-file context -> bounded note
   if [ "${HANDOFF_LEDGER_UNAVAILABLE:-false}" = true ]; then
     printf '%s\n' "$CT_RECORDS" > "$CT_TMP/diagnostic-records"
   else ledger_read "$CT_PLAN" > "$CT_TMP/diagnostic-records" || return 5; fi
-  ledger_backend diagnostic "$CT_PLAN" "$2" "$1" "$3" "$CT_TMP/diagnostic-records"
+  ledger_backend diagnostic "$CT_PLAN" "$2" "$1" "$3" "$CT_TMP/diagnostic-records" "$4"
 }
 launch_output_record() { # hand over scratch output without a second disk copy
   [ -n "${LAUNCH_OUTPUT_DIR:-}" ] || return 0
@@ -216,7 +216,7 @@ controller_store_output() { # run; retain each stream that reached the controlle
 controller_hold() { # issue reason paragraph [run]
   local number=$1 reason=$2 note=$3 run=${4:-none} rc=0
   printf '%s: %s\n' "$reason" "$note" > "$CT_TMP/hold-cause"
-  controller_diagnostic "$number" "$run" "$CT_TMP/hold-cause" > "$CT_TMP/hold-note" || return 5
+  controller_diagnostic "$number" "$run" "$CT_TMP/hold-cause" hold > "$CT_TMP/hold-note" || return 5
   handoff_transaction interactive "$number" hold --as approver --reason "$reason" --run "$run" --body-file "$CT_TMP/hold-note" > "$CT_TMP/hold-output" || rc=$?
   case "$rc" in 0|10) ;; *) return "$rc" ;; esac
   if [ "$run" != none ] && [ "$HANDOFF_LEDGER_UNAVAILABLE" = false ]; then
@@ -579,12 +579,12 @@ controller_decide() { # Rule f: deterministic rendering from durable records onl
   if [ "$action" = ask ] || { [ "$action" = bounce ] && [ "$(printf '%s' "$row" | jq .replay.bounces)" -ge "$JOURNAL_MAX_BOUNCES" ]; }; then
     if [ "$action" = bounce ]; then printf 'bounce cap reached\n' > "$CT_TMP/decision-cause"
     else jq -r .question "$CT_TMP/decision-result" > "$CT_TMP/decision-cause" || return 5; fi
-    controller_diagnostic "$number" "$run" "$CT_TMP/decision-cause" > "$CT_TMP/diagnostic-body" || return 5
-  fi
-  if [ "$action" = ask ] && ! printf '%s' "$row" | jq -e '.state=="executing" or .state=="reviewing"' >/dev/null; then
-    controller_hold "$number" station-escalation "$(cat "$CT_TMP/diagnostic-body")" "$run" || return $?
-    controller_end "$(printf '%s' "$intent" | jq -r .chain)" held || return 5
-    return 0
+    if [ "$action" = ask ] && ! printf '%s' "$row" | jq -e '.state=="executing" or .state=="reviewing"' >/dev/null; then
+      controller_hold "$number" station-escalation "$(cat "$CT_TMP/decision-cause")" "$run" || return $?
+      controller_end "$(printf '%s' "$intent" | jq -r .chain)" held || return 5
+      return 0
+    fi
+    controller_diagnostic "$number" "$run" "$CT_TMP/decision-cause" escalation > "$CT_TMP/diagnostic-body" || return 5
   fi
   step=$(printf '%s' "$intent" | jq -r .step)
   role=$(printf '%s' "$intent" | jq -r .station)

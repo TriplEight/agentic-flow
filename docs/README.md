@@ -114,6 +114,7 @@ TRIAGE header. Don't edit between the markers by hand.
 | feature-ci-as-authority | Feature | ✅ Done | done |
 | feature-config-surface | Feature | ✅ Done | done |
 | feature-deterministic-stations | Feature | ✅ Done | done |
+| feature-diagnostic-hygiene | Feature | ✅ Done | done |
 | feature-distinct-identities | Feature | ✅ Done | done |
 | feature-export-banner-leak | Feature | ✅ Done | done |
 | feature-flow-ergonomics | Feature | ✅ Done | done |

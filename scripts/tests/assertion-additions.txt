@@ -1206,3 +1206,30 @@ fail	'terminal init --yes opened setup'
 setup_refused	"$TMP/setup-project/scripts/agentic-flow"
 setup_refused	agentic-flow
 setup_refused	scripts/agentic-flow
+fail	"diagnostic layout hint lost the plan or run in $context"
+fail	"dotted plan diagnostic failed for $context"
+fail	"posted hold-clear command failed: $(cat "$c4/handoff")"
+fail	"posted resume command failed: $(cat "$c4/handoff")"
+fail	'diagnostic accepted a missing or unknown context'
+fail	'diagnostic budget exceeded or footer was clipped'
+fail	'diagnostic command order or final lines changed'
+fail	'diagnostic excerpt split UTF-8'
+fail	'diagnostic failed with full sections'
+fail	'diagnostic omission count differed from dropped sections'
+fail	'diagnostic warnings exceeded their budget or displaced the first section'
+fail	'escalation instructions were ambiguous or carried a host path'
+fail	'generated ask changed its transition or run marker'
+fail	'generated hold marker differed from the existing format'
+fail	'hold instructions were ambiguous or carried a host path'
+fail	'invalid diagnostic context produced output'
+fail	'oversized diagnostic last line lost its truncation marker or end'
+fail	'posted hold-clear command did not clear the hold'
+fail	'posted resume did not restore execution and preserve decoded station text and fields'
+fail	'pre-change decision replay changed the posted bytes or recorded hash'
+fail	'prestart hold dropped stderr within the line cap'
+fail	'wrapped ask nested a diagnostic or changed its cause'
+bounce_run	bounce_head
+fail	'escalating bounce changed its markers or station summary'
+fail	'escalating bounce changed the packet findings'
+fail	'generated ask changed the diagnostic header'
+fail	'diagnostic section order changed'

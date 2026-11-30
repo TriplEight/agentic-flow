@@ -129,8 +129,10 @@ hold_transition() { # affected issue event reason run hold-id note [rebaseline]
     printf '%s' "$note" > "$file.note" || return 5
     note=$(ledger_comment_redact "$file.note") || return 5
     journal_summary "$note" > "$file.result" || return 5
+    printf 'To clear this hold, run:\nscripts/agentic-flow handoff %s hold-clear --as approver --hold-id %s\n' "$issue" "$id" > "$file.clear" || return 5
     journal_render hold "$subject" "$marker" \
-      "Issue: #$issue · Reason: $reason" "$(journal_run_marker)" "$file.result" "${REVIEW_OWNER:-}" "$reason" > "$file" || return $?
+      "Issue: #$issue · Reason: $reason" "$(journal_run_marker)" "$file.result" \
+      "${REVIEW_OWNER:-}" "$reason" /dev/null "$file.clear" > "$file" || return $?
     handoff_comment "$tracker" "$file" || return $?
     hold_record "$HANDOFF_PLAN" "$id" "$issue" "$reason" "$run" "$HANDOFF_COMMENT_ID" || return 5
     if [ -z "$match" ]; then andon_desktop "$reason"; fi

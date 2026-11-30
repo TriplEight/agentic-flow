@@ -2365,9 +2365,8 @@ launch_tests() (
     launch_station() {
       local n
       for n in {1..30}; do
-        printf 'stderr-%s %s ' "$n" "$OPENAI_API_KEY" >&2
-        if [ "$large" = true ]; then printf '%01000d' 0 >&2; fi
-        printf '\n' >&2
+        if [ "$large" = true ]; then printf '%04000d' 0 >&2; fi
+        printf 'stderr-%s %s\n' "$n" "$OPENAI_API_KEY" >&2
       done
       return 6
     }
@@ -2376,7 +2375,7 @@ launch_tests() (
       rc=0; controller_dispatch > "$CT_TMP/out" 2> "$CT_TMP/err" || rc=$?
       [ "$rc" = 10 ] && [ "$CT_RAISED" = true ] || fail 'prestart launch failure did not hold'
       [ "$(cat "$CT_TMP/gate")" = passed ] || fail 'prestart fixture did not pass cached preflight'
-      for expected in 'station-infrastructure' 'Exit: 6; seconds:' 'Launch stderr' 'stderr-11' 'stderr-30' '[redacted]' 'hold-clear --as approver'; do
+      for expected in 'station-infrastructure' 'Exit: 6; seconds:' 'Launch stderr' 'stderr-30' '[redacted]' 'Next: resolve the cause above, then run the clear command below.'; do
         grep -Fq "$expected" "$CT_TMP/note" || fail "prestart hold omitted $expected"
       done
       grep -Fq "$OPENAI_API_KEY" "$CT_TMP/note" && fail 'prestart hold leaked provider value'
@@ -2385,7 +2384,9 @@ launch_tests() (
       [ "$(wc -c < "$CT_TMP/note")" -le 4096 ] || fail 'prestart hold exceeded 4 KiB'
       [ "$(cat "$CT_TMP/ended")" = 'prestart/150/0/executor/1 held' ] || fail 'prestart hold left chain open'
       if [ "$large" = true ]; then
-        grep -Fq '...' "$CT_TMP/note" || fail 'oversize prestart stderr was not truncated'
+        grep -Eq '^….*stderr-30 \[redacted\]$' "$CT_TMP/note" || fail 'oversize prestart stderr was not truncated'
+      else
+        grep -Fq 'stderr-11' "$CT_TMP/note" || fail 'prestart hold dropped stderr within the line cap'
       fi
     done
     # A findings refusal must hold before even a preflight or probe can launch.
@@ -2470,7 +2471,8 @@ test_timing_begin block ledger
 # --- C-2 durable local ledger and offline metrics -----------------------------------------
 ledger_tests() (
   . "$ROOT/scripts/lib/ledger.sh"
-  local c2="$TMP/ledger-c2" before after stored digest run
+  local c2 before after stored digest run context
+  c2=$(printf '%s/Users/%s/ledger-c2' "$TMP" fixture)
   mkdir -p "$c2/project"
   git -C "$c2/project" init -q
   git -C "$c2/project" config user.email fixture@example.invalid
@@ -2478,6 +2480,14 @@ ledger_tests() (
   git -C "$c2/project" config commit.gpgsign false
   git -C "$c2/project" commit --allow-empty -qm 'Ledger fixture'
   ledger_init "$c2/project" || fail 'ledger common-dir initialization failed'
+  printf 'Fixture cause\n' > "$c2/context-cause"
+  printf '[]\n' > "$c2/context-records"
+  for context in '' retry; do
+    if ledger_backend diagnostic release.local none 1 "$c2/context-cause" "$c2/context-records" ${context:+"$context"} > "$c2/context-note" 2> "$c2/context-error"; then
+      fail 'diagnostic accepted a missing or unknown context'
+    fi
+    [ ! -s "$c2/context-note" ] || fail 'invalid diagnostic context produced output'
+  done
   printf 'findings\nlínea two ☃\n' > "$c2/body"
   # Worktrees must resolve the same physical common directory, not private .git files.
   before=$LEDGER_DIR
@@ -2530,7 +2540,7 @@ ledger_tests() (
     (.result.findings[0].text|length)==1500 and .warnings==["summary 2311 > 2000","findings[0].text 1500 > 1200"]' >/dev/null || fail 'ledger lost warnings or result text'
   ledger_read bounds > "$c2/warning-records"
   perl -e 'print "q" x 1500' > "$c2/warning-cause"
-  ledger_backend diagnostic bounds 'bounds/1/0/executor/1/1' 1 "$c2/warning-cause" "$c2/warning-records" > "$c2/warning-note" || fail 'warning diagnostic failed'
+  ledger_backend diagnostic bounds 'bounds/1/0/executor/1/1' 1 "$c2/warning-cause" "$c2/warning-records" hold > "$c2/warning-note" || fail 'warning diagnostic failed'
   grep -Fqx 'Warnings: summary 2311 > 2000; findings[0].text 1500 > 1200' "$c2/warning-note" || fail 'andon formatter lost advisory warnings'
   # Old records have no warnings property and must remain readable.
   jq -c 'del(.warnings)' "$LEDGER_DIR/bounds.jsonl" > "$c2/old-ledger"
@@ -2611,19 +2621,28 @@ FAIL_COMMAND
     verify_run "$c2" 'printf success' > "$c2/run-out" 2> "$c2/run-err" || fail 'verify success failed'
     printf '%s' "$VERIFY_RESULT" | jq -e '.exit==0 and (has("output_tail")|not)' >/dev/null || fail 'green command retained output'
   )
-  # All four causes include identity, statistics, excerpts, paths and the retry.
-  local verify_path cause
-  verify_path="${LEDGER_DIR%/ledger}/verify/$(printf '%040d' 1).json"
+  # Both contexts identify the same local evidence using relative names.
+  local verify_path verify_sha cause run_hint
+  verify_sha=$(printf '%040d' 1)
+  verify_path="${LEDGER_DIR%/ledger}/verify/$verify_sha.json"
   mkdir -p "${verify_path%/*}"
   jq '{prepare:{exit:0},commands:[.,(.|.cmd="make second-gate"|.exit=24)]}' "$c2/command-result" > "$verify_path"
-  ledger_read diagnostic | jq --arg path "$verify_path" --arg run "$diagnostic_run" '.+[{kind:"verify",run:$run,status:"red",record:$path}]' > "$c2/diagnostic-records"
+  ledger_read diagnostic | jq --arg path "$verify_path" --arg run "$diagnostic_run" --arg head "$verify_sha" \
+    '.+[{kind:"verify",run:$run,head:$head,status:"red",record:$path}]' > "$c2/diagnostic-records"
+  run_hint="Local evidence: ledger/diagnostic.jsonl and ledger/runs/$diagnostic_run/ under the Git common dir's agentic-flow/ (also verify/$verify_sha.json)"
+  for context in hold escalation; do
+    ledger_backend diagnostic release.local 'release.local/1/0/executor/1/1' 1 "$c2/context-cause" "$c2/context-records" "$context" > "$c2/layout-note" \
+      || fail "dotted plan diagnostic failed for $context"
+    grep -Fxq "Local evidence: ledger/release.local.jsonl and ledger/runs/release.local/1/0/executor/1/1/ under the Git common dir's agentic-flow/" "$c2/layout-note" \
+      || fail "diagnostic layout hint lost the plan or run in $context"
+  done
   # Recreate recognizable station suffixes after the boundary case above.
   perl -e 'for (1..25) { print "event-line-$_\n" }; print $ENV{OPENAI_API_KEY}, "\n"' > "$c2/events"
   perl -e 'for (1..25) { print "stderr-line-$_\n" }; print $ENV{OPENAI_API_KEY}, "\n"' > "$c2/stderr"
   ledger_tails diagnostic "$diagnostic_run" "$c2/events" "$c2/stderr" || fail 'comment tails failed'
   for cause in 'station timed out' 'malformed station result' 'gate still red after fix' 'bounce cap reached'; do
     printf '%s\n%s\n' "$cause" "$secret" > "$c2/cause"
-    ledger_backend diagnostic diagnostic "$diagnostic_run" 1 "$c2/cause" "$c2/diagnostic-records" > "$c2/note" || fail "diagnostic missing: $cause"
+    ledger_backend diagnostic diagnostic "$diagnostic_run" 1 "$c2/cause" "$c2/diagnostic-records" escalation > "$c2/note" || fail "diagnostic missing: $cause"
     {
       printf 'agentic-flow-transition: v=1; id=diagnostic/c-1/1/ask; event=ask; from=executing; role=executor; head=none\n'
       cat "$c2/note"
@@ -2631,13 +2650,16 @@ FAIL_COMMAND
     } > "$c2/comment"
     ledger_comment "$c2/comment" > "$c2/posted-comment" || fail 'framed comment exceeds cap'
     [ "$(wc -c < "$c2/posted-comment")" -le 4096 ] || fail 'andon over 4 KiB'
-    for expected in "$cause" 'Station: executor' 'step: c-1' "$diagnostic_run" 'head: aaaaa' 'Exit: 0; seconds: 10; usage:' 'bash failing-command; exit: 23' 'make second-gate; exit: 24' 'gate-line-35' 'event-line-25' 'stderr-line-25' "$tail_dir/events.tail" "$tail_dir/stderr.tail" "$verify_path" 'handoff 1 resume --as approver --body-file'; do
+    for expected in "$cause" 'Station: executor' 'step: c-1' "$diagnostic_run" 'head: aaaaa' 'Exit: 0; seconds: 10; usage:' 'bash failing-command; exit: 23' 'make second-gate; exit: 24' 'gate-line-35' 'event-line-25' 'stderr-line-25' "$run_hint" 'scripts/agentic-flow handoff 1 resume --as approver --body-file answer.md'; do
       grep -Fq "$expected" "$c2/posted-comment" || fail "andon missing $expected"
     done
     ! grep -q provider-value "$c2/posted-comment" || fail 'andon leaked provider value'
-    ! grep -q gate-line-1$ "$c2/posted-comment" || fail 'andon included more than 30 gate lines'
-    ! grep -q event-line-1$ "$c2/posted-comment" || fail 'andon included more than 20 event lines'
+    ! grep -Fxq 'gate-line-6' "$c2/posted-comment" || fail 'andon included more than 30 gate lines'
+    ! grep -Fxq 'event-line-6' "$c2/posted-comment" || fail 'andon included more than 20 event lines'
   done
+  [ "$(grep -E '^(Command: |events\.tail$|stderr\.tail$)' "$c2/note")" = \
+    $'Command: bash failing-command; exit: 23\nCommand: make second-gate; exit: 24\nevents.tail\nstderr.tail' ] \
+    || fail 'diagnostic section order changed'
   # Review regression: retain whichever stream survives a failed scratch move.
   (
     . "$ROOT/scripts/lib/controller.sh"
@@ -2690,7 +2712,7 @@ FAIL_COMMAND
       printf '%s\nRetry: scripts/agentic-flow handoff 1 resume --as approver --body-file answer.md\n' "$secret"
     } > "$c2/long-hold-note"
     hold_transition 1 hold unexplained-worktree-changes none '' "$(cat "$c2/long-hold-note")" > "$c2/hold-result" || fail 'oversized salvage hold was not posted'
-    for expected in 'agentic-flow-hold: v=1; id=diagnostic/hold/1;' 'Unowned edits saved' 'salvage-19-' 'handoff 1 resume --as approver' '@owner needs a decision'; do
+    for expected in 'agentic-flow-hold: v=1; id=diagnostic/hold/1;' 'Unowned edits saved' 'salvage-19-' 'handoff 1 resume --as approver' '@owner needs a decision' 'scripts/agentic-flow handoff 1 hold-clear --as approver --hold-id diagnostic/hold/1'; do
       grep -Fq "$expected" "$c2/posted-hold" || fail "salvage hold omitted $expected"
     done
     ! grep -q provider-value "$c2/posted-hold" || fail 'salvage hold leaked provider value'
@@ -2703,12 +2725,45 @@ FAIL_COMMAND
     grep -q 'Retry: resume' "$c2/bounded-unicode" || fail 'comment truncation lost retry'
   ) || fail 'oversized salvage hold regression failed'
   # Oversized lines must still fit, with useful final evidence from each stream.
-  perl -e 'print "x" x 300000, "\nevent-final\n"' > "$c2/events"
+  perl -e 'print "x" x 300000, "\n", "\xe2\x98\x83" x 1600, "event-final\n"' > "$c2/events"
   perl -e 'print "y" x 70000, "\nstderr-final\n"' > "$c2/stderr"
   ledger_tails diagnostic "$diagnostic_run" "$c2/events" "$c2/stderr" || fail 'large comment tails failed'
-  ledger_backend diagnostic diagnostic "$diagnostic_run" 1 "$c2/cause" "$c2/diagnostic-records" > "$c2/note" || fail 'large diagnostic failed'
+  ledger_backend diagnostic diagnostic "$diagnostic_run" 1 "$c2/cause" "$c2/diagnostic-records" escalation > "$c2/note" || fail 'large diagnostic failed'
   [ "$(wc -c < "$c2/note")" -le 3200 ] || fail 'large diagnostics exceeded note budget'
   grep -q event-final "$c2/note" && grep -q stderr-final "$c2/note" || fail 'large diagnostics lost suffix'
+  grep -Eq '^….*event-final$' "$c2/note" || fail 'oversized diagnostic last line lost its truncation marker or end'
+  perl -MEncode=decode,FB_CROAK -e 'local $/; decode("UTF-8",<>,FB_CROAK)' "$c2/note" || fail 'diagnostic excerpt split UTF-8'
+  # A verifier may report 100 failed commands, and the station can carry
+  # 102 warnings. Exercise both limits with and without the other sections.
+  jq -n '{commands:[range(100)|{cmd:("failed-check-"+tostring),exit:1,output_tail:("last-line-"+tostring)}]}' > "$verify_path"
+  printf '%s\n' "$run_hint" 'Next: resolve the cause above, then run the clear command below.' > "$c2/footer"
+  local total kept
+  for total in 100 103; do
+    if [ "$total" = 100 ]; then
+      jq 'map(select(.kind!="station"))' "$c2/diagnostic-records" > "$c2/budget-records"
+      printf 'gate still red\n' > "$c2/budget-cause"
+    else
+      jq 'map(if .kind=="station" then .warnings=[range(102)|"é"*160] else . end)' "$c2/diagnostic-records" > "$c2/budget-records"
+      printf 'station-infrastructure: Launch preflight failed before station start. Exit: 7; seconds: 1.\nlaunch end' > "$c2/budget-cause"
+    fi
+    ledger_backend diagnostic diagnostic "$diagnostic_run" 1 "$c2/budget-cause" "$c2/budget-records" hold > "$c2/budget-note" \
+      || fail 'diagnostic failed with full sections'
+    [ "$(wc -c < "$c2/budget-note")" -le 3200 ] && tail -n 2 "$c2/budget-note" | cmp -s "$c2/footer" - \
+      || fail 'diagnostic budget exceeded or footer was clipped'
+    kept=$(grep -Ec '^(Launch stderr|Command: |events\.tail$|stderr\.tail$)' "$c2/budget-note")
+    [ "$kept" -gt 0 ] && [ "$kept" -lt "$total" ] &&
+      grep -Fxq "[$((total-kept)) more sections omitted; see local evidence]" "$c2/budget-note" &&
+      [ "$(grep -c 'more sections omitted' "$c2/budget-note")" = 1 ] || fail 'diagnostic omission count differed from dropped sections'
+    awk 'BEGIN {n=0}
+      /^Command: / {if ($2 != "failed-check-" n ";" || getline != 1 || $0 != "last-line-" n) exit 1; n++}
+      END {if (n==0) exit 1}' "$c2/budget-note" || fail 'diagnostic command order or final lines changed'
+    if [ "$total" = 103 ]; then
+      grep '^Warnings: ' "$c2/budget-note" > "$c2/warning-line"
+      [ -s "$c2/warning-line" ] && [ "$(wc -c < "$c2/warning-line")" -le 300 ] &&
+        [ "$(head -n 6 "$c2/budget-note" | tail -n 2)" = "$(printf 'Launch stderr\nlaunch end')" ] \
+        || fail 'diagnostic warnings exceeded their budget or displaced the first section'
+    fi
+  done
   perl -e 'print "\xff" x 70000' > "$c2/non-utf8"
   (cd "$c2" && ledger_output_tail "$c2/non-utf8" 65536) > "$c2/utf8-tail" || fail 'non-UTF-8 output rejected'
   [ "$(wc -c < "$c2/utf8-tail")" -le 65536 ] || fail 'UTF-8 repair exceeded tail cap'
@@ -2841,8 +2896,8 @@ PREFIXES
   c2_expect infrastructure '.[0]|.pending=="infrastructure" and .escalation==null and .counts.invalid_results==0 and .remaining.resume_valid==1'
   ledger_read infrastructure > "$c2/infrastructure-records"
   printf 'station-infrastructure: pre-launch failure\n' > "$c2/infrastructure-cause"
-  ledger_backend diagnostic infrastructure 'infrastructure/1/0/executor/1/1' 1 "$c2/infrastructure-cause" "$c2/infrastructure-records" > "$c2/infrastructure-note" || fail 'infrastructure diagnostic failed'
-  grep -q 'handoff 1 hold-clear --as approver' "$c2/infrastructure-note" || fail 'infrastructure diagnostic omitted hold clear'
+  ledger_backend diagnostic infrastructure 'infrastructure/1/0/executor/1/1' 1 "$c2/infrastructure-cause" "$c2/infrastructure-records" hold > "$c2/infrastructure-note" || fail 'infrastructure diagnostic failed'
+  grep -Fxq 'Next: resolve the cause above, then run the clear command below.' "$c2/infrastructure-note" || fail 'infrastructure diagnostic omitted hold clear'
   if grep -q 'handoff 1 resume' "$c2/infrastructure-note"; then fail 'infrastructure diagnostic requested journal resume'; fi
   c2_intent 'green/1/0/executor/1/1' || fail 'green intent failed'
   c2_station 'green/1/0/executor/1/1' submitted || fail 'green station failed'
@@ -3067,7 +3122,8 @@ controller_reuse_tests || fail 'controller verification reuse regressions failed
 # C-4: stateful GitHub, real Git worktrees, no model or verifier invocations.
 recovery_tests() (
   set -euo pipefail
-  local c4="$TMP/controller-recovery" project state bin rc head base run chain before index ref snapshot count verification_record
+  local c4 project state bin rc head base run chain before index ref snapshot count verification_record
+  c4=$(printf '%s/Users/%s/controller-recovery' "$TMP" fixture)
   project="$c4/project with spaces"; state="$c4/state"; bin="$c4/bin"
   mkdir -p "$project/scripts/lib" "$project/config" "$project/docs/inprogress" "$state" "$bin"
   for file in "$ROOT/scripts/lib/"*; do ln "$file" "$project/scripts/lib/${file##*/}"; done
@@ -3142,6 +3198,7 @@ case "$1 $2" in
   'issue comment')
     n=$3; shift 3; file=''
     while [ "$#" -gt 0 ]; do case "$1" in --body-file) file=$2; shift 2 ;; *) shift ;; esac; done
+    cat "$file" > "$state/posted-$n"
     jq --arg body "$(cat "$file")" --arg author "$login" '
       (.comments.nodes|length+1) as $id |
       .comments.nodes += [{id:("C"+($id|tostring)),fullDatabaseId:$id,body:$body,author:{login:$author,__typename:"User"},createdAt:(now|todateiso8601),lastEditedAt:null}]' "$state/issue-$n.json" > "$state/next"
@@ -3174,7 +3231,7 @@ NOTIFY
   }
   c4_reset() {
     test_timing_begin reset c4_reset 1
-    rm -f "$state/issue-"*.json
+    rm -f "$state/issue-"*.json "$state/posted-"*
     c4_issue 1 step:alpha; c4_issue 2 tracker; c4_issue 3 step:beta
     rm -rf "$project/.git/agentic-flow"
     rm -f "$state/no-reviewer" "$state/no-approver" "$state/truncated-timeline" "$state/calls"
@@ -3196,9 +3253,35 @@ NOTIFY
   c4_handoff() {
     (cd "$project" && PATH="$bin:$PATH" XDG_CONFIG_HOME="$c4/operator" scripts/agentic-flow handoff "$@") > "$c4/handoff" 2>&1
   }
+  c4_run_instruction() {
+    printf '%s\n' "$1" > "$c4/instruction"
+    bash -n "$c4/instruction" &&
+      (cd "$project" && PATH="$bin:$PATH" XDG_CONFIG_HOME="$c4/operator" bash "$c4/instruction") > "$c4/handoff" 2>&1
+  }
+  c4_clear_from_comment() { # issue posted-on reason run expected-id
+    local issue=$1 posted=$2 reason=$3 held_run=$4 expected_id=$5
+    local comment="$state/posted-$2" marker id instruction
+    IFS= read -r marker < "$comment"
+    [ "$marker" = "<!-- agentic-flow-hold: v=1; id=$expected_id; issue=#$issue; reason=$reason; run=$held_run" ] \
+      || fail 'generated hold marker differed from the existing format'
+    id=${marker#*id=}; id=${id%%;*}
+    instruction=$(sed -n '/^To clear this hold, run:$/ {n;p;}' "$comment")
+    [ "$instruction" = "scripts/agentic-flow handoff $issue hold-clear --as approver --hold-id $id" ] &&
+      [ "$(grep -c '^Next:' "$comment")" = 1 ] &&
+      [ "$(grep -c '^Local evidence:' "$comment")" = 1 ] &&
+      grep -Fxq 'Next: resolve the cause above, then run the clear command below.' "$comment" &&
+      ! grep -E '^Local evidence:|^Next:|^To clear this hold, run:|^scripts/agentic-flow handoff ' "$comment" |
+        grep -Eq 'resume|decision\.md|/Users/|[<>]' || fail 'hold instructions were ambiguous or carried a host path'
+    c4_run_instruction "$instruction" || fail "posted hold-clear command failed: $(cat "$c4/handoff")"
+    grep -Fxq "<!-- agentic-flow-hold-clear: id=$id" "$state/posted-$posted" &&
+      ledger_read recovery | jq -e --arg id "$id" 'any(.[];.kind=="clear" and .hold==$id)' >/dev/null \
+      || fail 'posted hold-clear command did not clear the hold'
+  }
   c4_count() { jq '.comments.nodes|length' "$state/issue-$1.json"; }
   c4_send() { cat > "$c4/record"; ledger_append "$1" recovery "$c4/record" >/dev/null || fail "C-4 ledger $1 failed"; }
   . "$ROOT/scripts/lib/ledger.sh"
+  # shellcheck source=scripts/lib/journal-comment.sh
+  . "$ROOT/scripts/lib/journal-comment.sh"
   ledger_init "$project"
   c4_intent() { # station seq run-number reason [replaces] [session]
     run="recovery/1/$2/$1/1/$3"; chain="recovery/1/$2/$1/1"
@@ -3278,6 +3361,69 @@ NOTIFY
   c4_run 0
   [ "$(c4_count 1)" = 1 ] || fail 'completed chain was replayed'
   git -C "$project" branch -D topic >/dev/null
+  # Replay an old-format diagnostic from the durable decision without re-rendering.
+  c4_reset; c4_intent executor 0 1 initial; c4_station ask ''
+  local fixture_host transition run_marker old_hash
+  fixture_host=$(perl "$ROOT/scripts/lib/recovery.pl" host "$project/.git")
+  transition='agentic-flow-transition: v=1; id=recovery/alpha/1/ask; event=ask; from=executing; role=executor; head=none'
+  run_marker="agentic-flow-run: run=$run; host=$fixture_host"
+  ledger_read recovery | jq 'last.result' > "$c4/ask-result"
+  printf 'Ledger: %s/recovery.jsonl\nRetry: scripts/agentic-flow handoff 1 resume --as approver --body-file '\''%s/runs/%s/decision.md'\''\n' \
+    "$LEDGER_DIR" "$LEDGER_DIR" "$run" > "$c4/old-diagnostic"
+  journal_render ask 'alpha — First' "$transition" 'Role: executor · Transition: 1' "$run_marker" \
+    "$c4/ask-result" owner 'Original question?' /dev/null "$c4/old-diagnostic" > "$c4/old-decision"
+  old_hash=$(shasum -a 256 "$c4/old-decision"); old_hash=${old_hash%% *}
+  jq -n --arg run "$run" --arg file "$c4/old-decision" --arg hash "$old_hash" \
+    '{v:1,kind:"decision",run:$run,action:"ask",event:"ask",head:"none",body_file:$file,body_sha256:$hash,body_format:"markdown-v1",at:(now|floor)}' |
+    c4_send decision
+  c4_run 10
+  cmp -s "$c4/old-decision" "$state/posted-1" &&
+    ledger_read recovery | jq -e --arg hash "$old_hash" 'any(.[];.kind=="decision" and .body_sha256==$hash)' >/dev/null \
+    || fail 'pre-change decision replay changed the posted bytes or recorded hash'
+  # A newly formatted ask keeps its markers and station text. Resume using the
+  # command that the forge actually received, then decode the station packet fields.
+  c4_reset; c4_intent executor 0 1 initial; c4_station ask ''
+  c4_run 10
+  local resume_instruction
+  grep -Fxq "<!-- $transition" "$state/posted-1" && grep -Fxq "$run_marker" "$state/posted-1" \
+    || fail 'generated ask changed its transition or run marker'
+  grep -Fxq "Station: executor; step: alpha; run: $run; head: $head" "$state/posted-1" &&
+    grep -Fxq 'Exit: 0; seconds: 1; usage: {"cost_usd":null,"input":null,"output":null}' "$state/posted-1" \
+    || fail 'generated ask changed the diagnostic header'
+  resume_instruction=$(sed -n '/^Next: write your decision to answer.md, then run:$/ {n;p;}' "$state/posted-1")
+  [ "$resume_instruction" = 'scripts/agentic-flow handoff 1 resume --as approver --body-file answer.md' ] &&
+    [ "$(grep -c '^Next:' "$state/posted-1")" = 1 ] &&
+    grep -Fxq "Local evidence: ledger/recovery.jsonl and ledger/runs/$run/ under the Git common dir's agentic-flow/" "$state/posted-1" &&
+    ! grep -E '^Local evidence:|^Next:|^scripts/agentic-flow handoff ' "$state/posted-1" | grep -Eq '/Users/|decision\.md|[<>]' \
+    || fail 'escalation instructions were ambiguous or carried a host path'
+  printf 'Use the original behavior.\n' > "$project/answer.md"
+  c4_run_instruction "$resume_instruction" || fail "posted resume command failed: $(cat "$c4/handoff")"
+  rm "$project/answer.md"
+  (
+    # shellcheck source=scripts/lib/packet.sh
+    . "$ROOT/scripts/lib/packet.sh"
+    workflow_load "$project" && read_review_policy "$project" || exit 1
+    local comments replay
+    journal_context "$(jq -r .body "$state/issue-1.json")" || exit 1
+    comments=$(jq '.comments.nodes' "$state/issue-1.json" | journal_normalize) || exit 1
+    replay=$(journal_replay "$comments" "$JOURNAL_TOPOLOGY") || exit 1
+    jq -e '.state=="executing" and .return_to=="executing" and .seq==2' <<< "$replay" >/dev/null &&
+      packet_decision executor "$replay" "$comments" | jq -e '
+        keys==["answer","ask"] and
+        (.ask|keys==["body","comment_id","role","seq"]) and
+        (.ask|.seq==1 and .role=="executor" and .comment_id=="C1" and
+          (.body|startswith("Recovery result\n\nQuestion\n\nOriginal question?\n"))) and
+        .answer=={body:"Use the original behavior.",comment_id:"C2",seq:2}' >/dev/null
+  ) || fail 'posted resume did not restore execution and preserve decoded station text and fields'
+  # A late ask in an escalated journal must use the hold path and the original question.
+  c4_reset
+  printf 'Earlier question\n' > "$c4/answer"
+  c4_handoff 1 ask --as executor --body-file "$c4/answer"
+  c4_intent executor 1 1 initial; c4_station ask ''
+  c4_run 10
+  grep -Eq '^station-escalation: Original question\?[[:blank:]]*$' "$state/posted-2" &&
+    [ "$(grep -c '^Station:' "$state/posted-2")" = 1 ] || fail 'wrapped ask nested a diagnostic or changed its cause'
+  c4_clear_from_comment 1 2 station-escalation "$run" recovery/hold/1
   c4_reset; c4_intent executor 0 1 initial
   # f: deterministic decision and byte-exact retry after a crash before handoff.
   c4_station ask ''
@@ -3555,6 +3701,7 @@ NOTIFY
   jq -e '.raised|any(.reason=="unexplained-worktree-changes")' "$c4/out" >/dev/null || fail 'unowned edits not held'
   ref=$(jq -r .ownership.ref "$c4/out")
   [ "$(git -C "$project" show "$ref:c")" = unowned ] || fail 'unowned salvage missing'
+  c4_clear_from_comment 2 2 unexplained-worktree-changes none recovery/hold/1
   # A ledger above the cap is held without parsing a partial prefix.
   c4_reset
   mkdir -p "$LEDGER_DIR"
@@ -3842,8 +3989,8 @@ if [ "${1:-}" = verify-step ]; then printf "verify\\n" >> "$C4_STATE/verifiers";
     for expected in '@owner' 'Exit: 7' 'seconds:' 'launcher died at start' 'hold-clear --as approver'; do
       grep -Fq "$expected" "$c4/infrastructure-note" || fail "infrastructure hold omitted $expected"
     done
-    ref=$(ledger_read recovery | jq -r '[.[]|select(.kind=="hold")]|last|.hold')
-    c4_handoff 1 hold-clear --as approver --hold-id "$ref"
+    run=$(ledger_read recovery | jq -r '[.[]|select(.kind=="intent")]|last|.run')
+    c4_clear_from_comment 1 1 station-infrastructure "$run" recovery/hold/1
     printf 'success\n' > "$state/mode"
     c5_run 0 --once
     ledger_read recovery | jq -e '[.[]|select(.kind=="intent")]|length==2 and .[1].chain=="recovery/1/0/executor/2" and
@@ -3989,10 +4136,26 @@ REGRESSION
   for n in 1 2 3 4 5; do c5_run 0 --once; done
   c5_run 10 --once
   jq -r '[.comments.nodes[].body|select(contains("needs a decision"))]|last' "$state/issue-1.json" > "$c4/andon-comment"
-  for expected in 'bounce cap reached' 'Station: reviewer' 'step: alpha' 'run: recovery/' 'head:' 'Exit:' 'seconds:' 'usage:' 'Ledger:' 'handoff 1 resume --as approver --body-file'; do
+  for expected in 'bounce cap reached' 'Station: reviewer' 'step: alpha' 'run: recovery/' 'head:' 'Exit:' 'seconds:' 'usage:' 'Local evidence:' 'scripts/agentic-flow handoff 1 resume --as approver --body-file answer.md'; do
     grep -Fq "$expected" "$c4/andon-comment" || fail "bounce limit andon omitted $expected"
   done
   [ "$(wc -c < "$c4/andon-comment")" -le 4097 ] || fail 'bounce limit andon exceeded cap'
+  local bounce_seq bounce_head bounce_run
+  IFS=$'\t' read -r bounce_seq bounce_run bounce_head < <(ledger_read recovery | jq -r '
+    (last(.[]|select(.kind=="intent"))) as $intent |
+    [($intent.seq_before+1), $intent.run, (last(.[]|select(.kind=="station")).result.head)] | @tsv')
+  grep -Fxq "<!-- agentic-flow-transition: v=1; id=recovery/alpha/$bounce_seq/bounce; event=bounce; from=reviewing; role=reviewer; head=$bounce_head" "$c4/andon-comment" &&
+    grep -Fxq "agentic-flow-review: status=changes-requested; step=alpha; head=$bounce_head; role=reviewer" "$c4/andon-comment" &&
+    grep -Fxq "agentic-flow-run: run=$bounce_run; host=$fixture_host" "$c4/andon-comment" &&
+    grep -Fxq 'Fixture result' "$c4/andon-comment" || fail 'escalating bounce changed its markers or station summary'
+  (
+    # shellcheck source=scripts/lib/packet-findings.sh
+    . "$ROOT/scripts/lib/packet-findings.sh"
+    jq -n --rawfile body "$c4/andon-comment" '{body:$body}' > "$c4/bounce-comment"
+    packet_findings_source recovery 1 "$(jq -nc --argjson seq "$bounce_seq" --arg head "$bounce_head" '{$seq,$head}')" \
+      "$c4/bounce-comment" "$c4/bounce-findings" &&
+      jq -e '.==[{severity:"P2",file:"a",line:1,text:"Fix fixture finding"}]' "$c4/bounce-findings" >/dev/null
+  ) || fail 'escalating bounce changed the packet findings'
   local diagnostic_secret
   diagnostic_secret=$(printf 'provider-%s\n%s' value split)
   export OPENAI_API_KEY="${diagnostic_secret}"
@@ -4024,7 +4187,7 @@ REGRESSION
     if [ "$mode" = malformed ] || [ "$mode" = timeout ] || [ "$mode" = red ]; then
       jq -r '[.comments.nodes[].body|select(contains("needs a decision"))]|last' "$state/issue-1.json" > "$c4/andon-comment"
       [ "$(wc -c < "$c4/andon-comment")" -le 4097 ] || fail "$mode andon exceeded 4 KiB"
-      for expected in 'Station: executor' 'step: alpha' 'run: recovery/' 'head:' 'Exit:' 'seconds:' 'usage:' 'Ledger:' 'handoff 1 resume --as approver --body-file'; do
+      for expected in 'Station: executor' 'step: alpha' 'run: recovery/' 'head:' 'Exit:' 'seconds:' 'usage:' 'Local evidence:' 'scripts/agentic-flow handoff 1 resume --as approver --body-file answer.md'; do
         grep -Fq "$expected" "$c4/andon-comment" || fail "$mode andon omitted $expected"
       done
       ! grep -q provider-value "$c4/andon-comment" || fail "$mode andon leaked provider value"
@@ -4033,7 +4196,7 @@ REGRESSION
           local failed_run
           failed_run=$(ledger_read recovery | jq -r '[.[]|select(.kind=="station")]|last|.run')
           [ -f "$LEDGER_DIR/runs/$failed_run/events.tail" ] && [ -f "$LEDGER_DIR/runs/$failed_run/stderr.tail" ] || fail "$mode lost station tails"
-          grep -Fq "$LEDGER_DIR/runs/$failed_run/events.tail" "$c4/andon-comment" || fail "$mode andon omitted output path"
+          grep -Fq "ledger/runs/$failed_run/" "$c4/andon-comment" || fail "$mode andon omitted output path"
           if [ "$mode" = malformed ]; then
             grep -q 'malformed station result' "$c4/andon-comment" && grep -q 'malformed station evidence' "$c4/andon-comment" || fail 'malformed andon omitted cause or stderr'
           else grep -q 'station timed out' "$c4/andon-comment" || fail 'timeout andon omitted cause'; fi ;;

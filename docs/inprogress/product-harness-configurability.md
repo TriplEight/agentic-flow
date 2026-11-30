@@ -438,8 +438,12 @@ Config changes what replay and gates mean, so it waits for its tier contract.
 - [ ] **Below-threshold findings default.** `comment` or `follow-up-issue`?
 - [ ] **GitLab.** A near-term need, or after 1.0?
 - [ ] **Notification channel** after desktop: ntfy, a webhook, or an issue mention?
-- [ ] **Visibility default** for new adoptions, and acceptance of the host fingerprint as a
+- [x] **Visibility default** for new adoptions, and acceptance of the host fingerprint as a
       required, pseudonymous field in public mode.
+      *Decided 2026-11-29: no visibility mode, so no default is needed. Controller
+      diagnostics follow one always-on rule (`feature-diagnostic-hygiene.md`, narrowed
+      on 2026-11-30 to a pathless footer, with free-text concealment in the backlog).
+      The host fingerprint stays as a required, pseudonymous field.*
 - [ ] **Budget modes (K).** Accept the defaults and the policy-hash cache rule? Should
       adopters' CI start at `warn` until they calibrate their ceilings?
       *Partly decided 2026-11-26: CI wall time defaults to `warn`
@@ -476,7 +480,8 @@ Settled by this revision:
 - [ ] `docs/inprogress/feature-uninstall.md` — area J (Phase 3; drafted 2026-11-27 on `configurability-phase-3`, draft 15, three steps, one checked `git rm` with a rerunnable receipt undo)
 - [ ] `docs/backlog/feature-uninstall-purge.md` — area J follow-up: automatic commit and shared Git state purge, only if adopters ask
 - [ ] `docs/inprogress/feature-setup-upgrade-wizard.md` — area D (Phase 4; drafted 2026-11-28 on `configurability-phase-4`, draft 1, three steps: the candidate walk in `upgrade`, the walk and stamp promotion in `init.sh`, then `agentic-flow setup`. Owner decided 2026-11-28 to drop the dotfile consolidation that `feature-config-surface.md` had deferred to area D)
-- [ ] `docs/inprogress/feature-visibility-modes.md` — area I (part 1; part 2 on demand)
+- [ ] `docs/inprogress/feature-diagnostic-hygiene.md` — area I, part 1 (Phase 5; drafted 2026-11-29 on `configurability-phase-5`, draft 7, one Standard step: footer-only by owner decision 2026-11-30, a pathless diagnostic footer, a working next step for escalations and holds (a standalone clear command in each hold), and a bounded note. `repo.visibility`, the standing scan and `publish prepare` go to `docs/backlog/feature-visibility-modes.md`, on demand; part 2 stays on demand)
+- [ ] `docs/backlog/feature-diagnostic-concealment.md` — area I follow-up, on demand: conceal host roots in free-text diagnostic sections. Constraints from three review rounds on Phase 5: never pass rendered or stored comments (markers, base64 findings-json, @-escapes, replay formats); conceal only at forge-bound section rendering, not in `redact`, `comment-redact` or `output_tail`, because stored verifier tails feed retry packets; drop a tail's cut first line so no root suffix survives; discover roots from cwd and environment, including `AGENTIC_WORKTREE_ROOT`
 - [ ] Area B folded into the 1.0 brief alongside R-14b and R-22
 - [ ] `docs/backlog/feature-forge-interface.md` — area H
 
