@@ -5,7 +5,7 @@
 > the controller's diagnostic footer posts absolute checkout paths: the #239 escalation did
 > on 2026-11-28. This makes the footer pathless, gives escalations and holds next steps
 > that work as pasted, and bounds the note. The scope is footer-only by owner decision
-> (2026-11-30). Draft 6 answers the round-5 review. Next: owner approval, then
+> (2026-11-30). Draft 7 answers the round-6 review. Next: owner approval, then
 > `plan-to-issues`.
 
 # Feature — Diagnostic hygiene for forge comments
@@ -117,9 +117,11 @@ budget (3,200 bytes in all):
   2. warnings line: clipped to at most 300 bytes, and to what remains
   3. reserve the omission line: "[N more sections omitted; see local evidence]"
   4. sections in formatter order (launch stderr, failing commands, verifier output,
-     events.tail, stderr.tail): a section is kept while its title plus at least one
-     excerpt line fits; kept sections share the remainder equally after their titles;
-     each excerpt keeps its last lines within its share and its existing line cap
+     events.tail, stderr.tail): a section is kept while its title plus a minimum
+     excerpt of 64 bytes fits; kept sections share the remainder equally after their
+     titles; each excerpt keeps its last lines within its share and its existing line
+     cap; the source's last line is always kept, and when it alone exceeds the share
+     it is truncated from its start to fit, behind a leading "…"
   5. any section that does not fit is omitted and counted on the omission line
 ```
 
@@ -199,18 +201,23 @@ is stubbed), and read the comment body passed to the stub.
 4. **Hold next step works.** These holds are posted:
    - a station-infrastructure hold;
    - an `unexplained-worktree-changes` hold;
-   - an ask outside `executing` or `reviewing`, which wraps an escalation note in a hold
+   - an ask outside `executing` or `reviewing`, whose hold note is the station's question
      (`controller.sh:582-585`).
 
-   For each, the complete posted comment:
-   - contains exactly one `Next:` line, the hold's;
-   - contains no `resume`, no host path, no `decision.md` and no `<`;
-   - has a line made up only of
-     `scripts/agentic-flow handoff <issue> hold-clear --as approver --hold-id <id>`, with
-     the ID from the comment's hold marker.
+   Assertions are scoped to the generated instructions: the diagnostic footer and the
+   clear block. Diagnostic excerpts may legitimately contain any text. For each hold:
+   - the footer is the hold footer, with one `Next:` line;
+   - the footer and clear block contain no `resume`, no host path, no `decision.md`, and
+     no `<` or `>`;
+   - the clear block's command line is exactly
+     `scripts/agentic-flow handoff <issue> hold-clear --as approver --hold-id <id>`, with the
+     ID from the comment's hold marker;
+   - the hold marker line is byte-identical to a pre-change render;
+   - for the wrapped ask, the cause contains no nested diagnostic (no second footer and
+     no `Local evidence:` line).
 
-   The test extracts that exact line from the posted body and runs it under `bash`. The
-   hold clears.
+   The test extracts that exact command line from the posted body and runs it under
+   `bash`. The hold clears.
 5. **Layout hint.** Both footers name `ledger/<plan>.jsonl` and `ledger/runs/<run path>/`
    with the real identifiers. A plan ID such as `release.local` appears unchanged.
 6. **What must not move.**
@@ -218,18 +225,25 @@ is stubbed), and read the comment body passed to the stub.
      `body_sha256` is unchanged.
    - In a newly generated decision, the transition, review and run markers and the packet
      fields that the next station decodes equal those of the pre-change render.
-   - The header is unchanged. Excerpts may be shorter under the new budget, but:
+   - The header is unchanged, except a wrapped-ask hold's cause, which is now the
+     question instead of a nested diagnostic.
+   - Excerpts may be shorter under the new budget, but:
      - kept sections stay in formatter order;
      - each excerpt is within its line cap;
-     - each excerpt ends with its source's last line, so trailing evidence is kept.
+     - each excerpt ends with its source's last line. When that line alone exceeds the
+       section's share, it is kept truncated from its start to fit, marked with a
+       leading `…`, so the line's end is kept.
+   - A test feeds a single source line longer than the whole 3,200-byte budget. The note
+     still fits, and the excerpt is that line's truncated end.
 
 ## Invariants
 
 - Only the footer, the budget, the `diagnostic` context argument, the wrapped-ask hold
   note and the hold clear block change. `redact`, `comment-redact`, `output_tail`, tails, stored decisions, replay,
   markers and packets do not.
-- Every command sits on a line of its own, can be pasted as written, and contains no `<`
-  or `>`. A posted stop contains exactly one `Next:` line.
+- Every generated command sits on a line of its own, can be pasted as written, and
+  contains no `<` or `>`. A generated footer has exactly one `Next:` line, and a stop has
+  exactly one generated footer.
 - A note never exceeds 3,200 bytes, and its footer is never cut.
 
 ```agentic-flow-plan
@@ -272,8 +286,9 @@ escalation, its `Retry:` line misleads the approver, and notes can exceed their 
     and fail rather than print more than 3,200 bytes.
 - **`controller.sh`:** pass the context: `hold` from `controller_hold`. In the decision
   path (`:579-585`), decide hold or escalation first. Build the escalation note only for
-  an escalation. For an ask outside `executing` or `reviewing`, pass
-  `$CT_TMP/decision-cause` to `controller_hold` instead of a prebuilt note.
+  an escalation. For an ask outside `executing` or `reviewing`, pass the contents of
+  `$CT_TMP/decision-cause` (`"$(cat "$CT_TMP/decision-cause")"`) as `controller_hold`'s note
+  argument, instead of a prebuilt note.
 - **`andon.sh`:** after the hold note (`:129-133`), render the two-line clear block, with
   the command alone on its line, using `$issue` and `$id`.
 - **Leave alone:** `redact`, `output_tail`, `store_*`, `handoff.sh`, `journal-comment.sh`,
