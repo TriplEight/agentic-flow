@@ -417,8 +417,31 @@ sub bounded_comment {
   }
   return encode('UTF-8',$body);
 }
+sub diagnostic_excerpt {
+  my ($text,$line_cap,$share)=@_;
+  my @lines=split /\n/,$text,-1;
+  pop @lines if $text =~ /\n\z/;
+  return '' unless @lines;
+  my $last=encode('UTF-8',pop @lines)."\n";
+  if (length($last)>$share) {
+    my $ellipsis=encode('UTF-8',"\x{2026}");
+    my $end=substr($last,-($share-length($ellipsis)));
+    $end =~ s/\A[\x80-\xbf]+//; # The byte window can start inside a code point.
+    return $ellipsis.$end;
+  }
+  my @excerpt=($last);
+  $share-=length($last);
+  while (@lines && @excerpt<$line_cap) {
+    my $line=encode('UTF-8',pop @lines)."\n";
+    last if length($line)>$share;
+    push @excerpt,$line;
+    $share-=length($line);
+  }
+  return join('',reverse @excerpt);
+}
 sub diagnostic_note {
-  my ($plan,$run,$issue,$cause_file,$records_file)=@_; plan_id($plan);
+  my ($plan,$run,$issue,$cause_file,$records_file,$context)=@_; plan_id($plan);
+  member($context,qw(hold escalation)) or fail('invalid diagnostic context');
   run_parts($run,$plan) unless $run eq 'none';
   $issue=~/^[1-9][0-9]{0,9}$/ or fail('invalid diagnostic issue');
   my $records=parse_json(read_path($records_file,$MAX_BYTES)); ref($records) eq 'ARRAY' && @$records<=50000 or fail('invalid diagnostic records');
@@ -433,7 +456,7 @@ sub diagnostic_note {
   $cause =~ s/\s+/ /g;
   my $header=clip_text($cause,300)."\nStation: ".($intent->{station}//'none')."; step: ".($intent->{step}//'none')."; run: $run; head: ".($station->{result}{head}//$intent->{base_head}//'none')."\n";
   $header.='Exit: '.($preflight_exit//$station->{exit}//'n/a').'; seconds: '.($preflight_seconds//$station->{seconds}//'n/a').'; usage: '.$json->encode($station->{usage}//{input=>undef,output=>undef,cost_usd=>undef})."\n";
-  my @sections; my @paths=(File::Spec->catfile($base,"$plan.jsonl"));
+  my @sections;
   push @sections,['Launch stderr',$preflight_tail,20] if defined($preflight_tail);
   if ($verify) {
     my $path=$verify->{record}//'';
@@ -447,44 +470,61 @@ sub diagnostic_note {
         push @sections,["Command: $c->{cmd}; exit: $c->{exit}",utf8_text(redact(encode('UTF-8',$c->{output_tail}//''))),30]; }
     }
     push @sections,['Verifier output',utf8_text(redact(encode('UTF-8',$verify->{tail}//''))),30] unless @sections;
-    push @paths,$path;
   }
   if ($station && defined($station->{invalid_reason}) && $run ne 'none') {
     my @p=run_parts($run,$plan); my $dir=File::Spec->catdir($base,'runs',@p);
     prepare_directory($dir,0) if -e $dir;
     for my $name ('events.tail','stderr.tail') {
-      my $path=File::Spec->catfile($dir,$name); push @paths,$path;
+      my $path=File::Spec->catfile($dir,$name);
       my $text=-e $path ? utf8_text(output_tail($path,$name eq 'events.tail' ? 256*1024 : 64*1024)) : '(not retained)';
       push @sections,[$name,$text,20];
     }
   }
-  my $answer='<answer-file>';
-  if ($run ne 'none') {
-    my @p=run_parts($run,$plan); $answer=File::Spec->catfile($base,'runs',@p,'decision.md');
-    $answer =~ s/'/'"'"'/g; $answer="'$answer'";
-  }
-  my $retry=$cause =~ /^station-infrastructure:/
-    ? "scripts/agentic-flow handoff $issue hold-clear --as approver --hold-id <hold-id>; then run the plan again"
-    : "scripts/agentic-flow handoff $issue resume --as approver --body-file $answer";
-  my $warning_line=$station && @{$station->{warnings}//[]}
-    ? 'Warnings: '.join('; ',@{$station->{warnings}})."\n" : '';
-  my $footer="Ledger: ".join("\n",@paths)."\nRetry: $retry\n";
-  # Leave room for the transition/hold markers and owner mention added by handoff.
-  my $budget=3200-length(encode('UTF-8',$header.$footer));
+  my $run_hint=$run eq 'none' ? 'ledger/runs/' : "ledger/runs/$run/";
+  my $footer="Local evidence: ledger/$plan.jsonl and $run_hint under the Git common dir's agentic-flow/";
+  $footer.=" (also verify/$verify->{head}.json)" if $verify && sha($verify->{head},40);
+  $footer.="\n";
+  $footer.=$context eq 'hold'
+    ? "Next: resolve the cause above, then run the clear command below.\n"
+    : "Next: write your decision to answer.md, then run:\n".
+      "scripts/agentic-flow handoff $issue resume --as approver --body-file answer.md\n";
+  $footer=encode('UTF-8',$footer);
+
+  # Budget the UTF-8 bytes before assembling the note. Each title is paid
+  # for up front so every admitted excerpt gets at least 64 bytes.
+  my $limit=3200;
+  my $body=redact(encode('UTF-8',$header));
+  my $budget=$limit-length($footer)-length($body);
   $budget>=0 or fail('diagnostic identity exceeds comment budget');
-  $budget-=length(encode('UTF-8',$warning_line));
-  $budget=0 if $budget<0; # Advisory warnings cannot turn a verdict into a refusal.
-  my $each=@sections ? int($budget/@sections) : 0; my $body='';
-  for my $section (@sections) {
-    my ($title,$text,$lines)=@$section; my @lines=split /\n/,$text; splice(@lines,0,@lines-$lines) if @lines>$lines;
-    my $title_text=utf8_text(redact(encode('UTF-8',$title)));
-    my $suffix=$title_text =~ s/(; exit: [0-9]+)$// ? $1 : '';
-    my $heading=clip_text($title_text,int($each/2)-length($suffix)).$suffix."\n";
-    my $remaining=$each-length(encode('UTF-8',$heading))-48;
-    my $per=@lines ? int(($remaining>0?$remaining:0)/@lines) : 0;
-    $body.=$heading."[last $lines lines; bounded excerpt]\n".join("\n",map { length(encode('UTF-8',$_))<=$per ? $_ : ($per>=3 ? clip_text($_,$per-3).'...' : '') } @lines)."\n";
+  if ($budget>1 && $station && @{$station->{warnings}//[]}) {
+    my $warnings=utf8_text(redact(encode('UTF-8','Warnings: '.join('; ',@{$station->{warnings}}))));
+    $warnings =~ s/[\r\n]+/ /g;
+    my $line=encode('UTF-8',clip_text($warnings,($budget<300 ? $budget : 300)-1))."\n";
+    $body.=$line;
+    $budget-=length($line);
   }
-  print redact(encode('UTF-8',$header.$body.$warning_line.$footer));
+  my $omission="[%d more sections omitted; see local evidence]\n";
+  $budget-=length(sprintf($omission,scalar @sections)) if @sections;
+  my @kept;
+  for my $section (@sections) {
+    my ($title,$text,$lines)=@$section;
+    my $heading=redact(encode('UTF-8',$title))."\n";
+    last if $budget-length($heading)<64*(@kept+1);
+    $budget-=length($heading);
+    push @kept,[$heading,$text,$lines];
+  }
+  if (@kept) {
+    my $share=int($budget/@kept);
+    for my $section (@kept) {
+      my ($heading,$text,$lines)=@$section;
+      $body.=$heading.diagnostic_excerpt($text,$lines,$share);
+    }
+  }
+  my $omitted=@sections-@kept;
+  $body.=sprintf($omission,$omitted) if $omitted;
+  my $note=redact($body).$footer;
+  length($note)<=$limit or fail('diagnostic exceeds comment budget');
+  print $note;
 }
 sub store_body {
   my ($r,$plan)=@_; my $body=read_path($r->{body_file},$MAX_LINE);
@@ -722,7 +762,7 @@ my $ok=eval {
   elsif ($command eq 'comment' && @args==1) { print bounded_comment($args[0]); }
   elsif ($command eq 'comment-redact' && @args==1) { print redact(read_path($args[0],$MAX_LINE)); }
   elsif ($command eq 'tails' && @args==4) { store_tails(@args); }
-  elsif ($command eq 'diagnostic' && @args==5) { diagnostic_note(@args); }
+  elsif ($command eq 'diagnostic' && @args==6) { diagnostic_note(@args); }
   elsif ($command eq 'append' && @args==3) { print $json->encode(append_record(@args)),"\n"; }
   elsif ($command eq 'read' && @args==1) { print $json->encode(load_plan($args[0])->{records}),"\n"; }
   elsif ($command eq 'chains' && (@args==1 || @args==2)) {
