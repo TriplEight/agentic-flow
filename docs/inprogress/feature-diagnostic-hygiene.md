@@ -321,7 +321,7 @@ unchanged. `make test-one F=controller S=ledger,launch,recovery` and `make check
 
 ## Status / Implementation status
 - **Evidence schema:** v2
-- **Tracking issue:** pending
+- **Tracking issue:** url=https://github.com/wabkebab/agentic-flow/issues/243
 - **Approval:** status=approved; by=wabkebab; at=2026-11-30; rev=94bf69f50573705f74d7f6e2141591ed81f3b56b
 - **Implementation head:** source=pr-head
 - **Implementation PR:** pending
