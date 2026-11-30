@@ -5,7 +5,7 @@
 > the controller's diagnostic footer posts absolute checkout paths: the #239 escalation did
 > on 2026-11-28. This makes the footer pathless, gives escalations and holds next steps
 > that work as pasted, and bounds the note. The scope is footer-only by owner decision
-> (2026-11-30). Draft 7 was approved by the owner on 2026-11-30. Next:
+> (2026-11-30). Draft 7 answers the round-6 review. Next: owner approval, then
 > `plan-to-issues`.
 
 # Feature — Diagnostic hygiene for forge comments
