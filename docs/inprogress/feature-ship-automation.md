@@ -1,15 +1,15 @@
 <!-- TRIAGE (first pass · 2026-11-30) -->
 > **Type:** Feature · **Status:** 🟦 Proposal
 > **Assurance:** Strict
-> The approver pushes the plan branch with `ship`. A green CI run on a close-out-only head is attested automatically, so no reviewer final approval is needed. The approver merges into non-default bases; the human only merges into `main`. Both permissions are project config keys that `setup` asks about. Draft for approval; nothing is executed.
+> The approver pushes the plan branch with `ship`. A green CI run on a head that adds exactly one close-out commit is attested automatically, so no reviewer final approval is needed. The approver merges into non-default bases; the human only merges into `main`, which a ruleset the approver cannot bypass enforces. Permissions are project config keys that `setup` asks about, and they take effect from the default branch. Revised after review on 2026-11-30; draft for approval; nothing is executed.
 
 # Feature — Approver-driven shipping
 
 ## Tracker
-- [ ] s-1 — attest a close-out-only final head without a reviewer comment — open
-- [ ] s-2 — shipping permission keys, rendered into the planner's command policy — open
-- [ ] s-3 — the approver pushes the plan branch — open
-- [ ] s-4 — the approver merges into non-default bases — open
+- [ ] s-1 — attest a one-commit close-out head without a reviewer comment — open
+- [ ] s-2 — shipping permission keys, lifted only in the planner's command policy — open
+- [ ] s-3 — the approver pushes the plan branch behind the default-branch guard — open
+- [ ] s-4 — the approver merges into non-default bases, resumably — open
 
 ---
 
@@ -33,92 +33,108 @@ as stacked phase branches. Which of these the approver may do should be chosen i
   fails with `agent refused operation`. So the human's credential cannot be delegated as is.
 - **Final approval waits on the reviewer.** After CI succeeds, `ship` loops on
   `NEEDS-REVIEW` (`ship.sh:337-349`) until the reviewer runs `final-approve`
-  (`ship.sh:201-216`). That posts an approval marker for the PR, head, run, and attempt.
-- **A mechanical attestation already exists, but this path skips it.**
-  `close_out_attest` (`scripts/lib/close-out-attestation.sh:60-126`) proves the head is
-  the approved step heads plus one close-out commit. That commit may touch only the doc
-  move and the generated index region. The approved brief must be byte-equivalent, and the
-  latest CI run must be green. Close-out prep writes `Review verdict:
-  source=close-out-attestation` (`close-out.sh:126`). Lifecycle only tries the attestation
-  when `Implementation PR` is a `url=` (`scripts/lifecycle-status.sh:471-486`). Prep writes
-  `source=final-approval` by default (`close-out.sh:70`), so every current plan needs the
-  reviewer's comment.
-- **Merging is the human's**, even for non-default bases: `gh pr merge` is denied, and
-  `ship` prints `Human merge: gh pr merge …` (`ship.sh:357`).
-- **The command policy is one global list.** `scripts/render-command-policy.sh` renders it
+  (`ship.sh:201-216`).
+- **A mechanical attestation exists, but this path skips it.** `close_out_attest`
+  (`scripts/lib/close-out-attestation.sh:60-126`) checks the approved step heads, the
+  aggregate diff from the last approved step to the head (doc move and generated index
+  only), the byte-equivalent brief and green CI. Lifecycle tries it only when
+  `Implementation PR` is a `url=` (`scripts/lifecycle-status.sh:471-486`). Prep writes
+  `source=final-approval` by default (`close-out.sh:70`), so every current plan waits for
+  the reviewer. Two gaps matter for automatic use. The check is aggregate, so several
+  commits whose net diff looks like a close-out pass. Its range starts at
+  `merge-base main <head>` (`:85`), so a plan stacked on an unmerged phase branch fails.
+- **`ship` cannot resume after the tracker closes.** A rerun re-enters the close-out
+  loop, which needs the tracker in `closing` (`close-out.sh:62`). `ship_pr` lists only
+  open PRs (`ship.sh:120`), so a PR that GitHub already merged is not recognized.
+- **Merging is the human's**, even for non-default bases (`ship.sh:357`).
+- **The command policy is one global list**, rendered by `scripts/render-command-policy.sh`
   into `.claude/settings.json`, `config/stations/claude.settings.json`, the Codex rules
-  and the OpenCode agent. It cannot give one adapter more than the others.
-- **App tokens are read-only on contents.** `identity_token` requests and validates exactly
-  `issues:write, pull_requests:write, contents:read, metadata:read`
-  (`scripts/lib/identity.sh:93,109`).
+  and the OpenCode agent. Adopters may customize `config/command-policy.tsv`; upgrade
+  preserves it (`config/payload.tsv:44`).
+- **App tokens are read-only on contents** (`scripts/lib/identity.sh:93,109`).
 - **`setup` asks only about `plan`-tier keys** (`scripts/lib/setup.sh:84-101`).
+- **Branch code already runs with the operator's keychain.** The Stop hook's `make check`
+  and `make test` execute the plan branch's scripts unsandboxed. Any branch can already
+  mint any configured role's token.
 
 ## Proposed approach
 
-### Option A — attest automatically, relax only the planner's adapter, push and merge with the approver App (recommended)
+### Option A — attest automatically, guard the default branch server-side, push and merge as the approver (recommended)
 
-1. **Final approval by attestation.** On the `source=final-approval` path, lifecycle first
-   resolves the PR from the brief's branch and base. It then runs the existing
-   `close_out_attest` against that PR's head. If the attestation holds, the plan is
-   `READY` and needs no comment. If it does not hold (for example, a fix committed after
-   the last approved step), lifecycle prints `NEEDS-REVIEW`, and the reviewer's
-   `final-approve` remains the fallback. This reuses a checked mechanism; it adds none.
-2. **Two project keys.** `ship.push` takes `human` (the default) or `approver`.
-   `ship.merge` takes `human` (the default) or `approver`. They are `project` tier, so the
-   choice is committed and reviewed. An operator file cannot widen it.
-3. **Policy relaxation only for the planner's adapter.** The policy table gains a fourth
-   column naming the key value that lifts a row. The renderer omits lifted rows from
-   `.claude/settings.json` only. Station profiles, Codex and OpenCode keep the full list.
-   Rows lifted: the `ship` rows only. `git push`, `gh pr merge` and `token` stay denied
-   everywhere, so the approver can push and merge only through `ship`'s checks.
-4. **Approver credential.** With `ship.push=approver` and an approver App identity, `ship`
-   mints a token that also has `contents:write`. It is used only for that push, and for
-   the merge in step 5. It pushes over HTTPS with the token supplied by `GIT_ASKPASS` from
-   memory. `ship` refuses to push the default branch. In `distinct-account` mode it also
-   refuses unless the default branch has a ruleset that restricts updates. The human merges
-   into `main` through the ruleset's pull-request bypass. So the App cannot land on `main`
-   even if local policy fails. Without an approver identity (single-account), `ship` pushes
-   to `origin` as it does today. That is the existing single-account accepted risk.
-5. **Merge into non-default bases.** At the end of `ship`, when `ship.merge=approver` and
-   the base is not the repository's default branch, `ship` merges the PR. It merges as the
-   approver, with `--match-head-commit` bound to the attested head. For `main` it prints
-   the human merge line, as today.
+1. **Final approval by attestation.** On the `source=final-approval` path, lifecycle
+   resolves the PR from the brief's branch and base, then attests its head. It also
+   requires the head to have exactly one parent, equal to the last approved step head.
+   The range starts at the merge base with the PR's own `base.sha`, not `main`. If
+   attestation fails, lifecycle prints `NEEDS-REVIEW`, and the reviewer's
+   `final-approve` remains the fallback.
+2. **Two project keys, read from the default branch.** `ship.push` and `ship.merge` each
+   take `human` (the default) or `approver`. `setup` writes them like any project key. But
+   `ship` takes its authority only from the copy on the server's default branch. So a
+   value takes effect when the human merges it, and an edit on a plan branch grants nothing.
+3. **Lift only the planner's adapter.** A new data file, `config/command-policy-lifts.tsv`,
+   names which deny rows a key value lifts. The renderer omits lifted rows from
+   `.claude/settings.json` only. `git push`, `gh pr merge` and `token` stay denied everywhere.
+   `config/command-policy.tsv` keeps its format, so customized adopter tables still load.
+4. **The default-branch guard.** The approver's push and merge require an approver App
+   identity. Without one there is no approver mode and no ambient fallback. Before every
+   approver push and every approver merge, `ship` checks the repository's rulesets with
+   the approver's own token. One active branch ruleset must target the default branch,
+   contain an `update` (Restrict updates) rule, and report `current_user_can_bypass` as
+   `never`. Anything else refuses. That is the server telling the automation identity it
+   cannot change `main`, on both paths. A retargeted PR then fails server-side.
+5. **Approver credential.** A mint with `contents:write` is used only for that push or merge.
+   It goes through `GIT_ASKPASS` from memory, never argv, Git config or files.
+6. **Resumable merge.** `ship` derives its phase from state. If a merged PR at the head
+   exists, it reports done. If the tracker is already closed, it skips close-out, re-runs
+   the pre-merge check, and goes to the merge phase. A merge refused by the server is
+   reported, and the human merge line is printed.
 
 ### Option B — let the controller run `ship` after "ready to ship"
 
-This chains everything into `agentic-flow run`. It does not answer "the approver pushes",
-and it puts a push and a long CI wait inside the controller's lock and turn budget. It is a
-reasonable follow-up once Option A exists; it is not needed for the goal.
+A reasonable follow-up once Option A exists. It needs a shipping phase in the controller's
+lock, heartbeat and holds, which this plan does not need.
 
 ### Option C — relax the global deny list
 
-This is simpler to render. But the executor and reviewer stations could then push, which
-breaks the role split (METHODOLOGY.md §1). Rejected.
+Executor and reviewer stations could then push, which breaks §1's role split. Rejected.
 
 ### Existing libraries and tools
 
-None needed. GitHub rulesets provide the server-side guard, and `gh pr merge
---match-head-commit` provides the head binding.
+None needed. GitHub rulesets provide the server-side guard, including
+`current_user_can_bypass` on repository rulesets.
 
 ### Versions
 
 No change.
 
-**Recommendation:** Option A. It removes a human step and a reviewer step for the common
-case, adds two keys with a direct user, and keeps `main` server-protected.
+**Recommendation:** Option A.
 
 ### Decisions this brief makes (veto at approval)
 
-- Attestation replaces the reviewer's final approval whenever it holds. The reviewer
-  still approves every step, and any commit after the last approved step falls back to
+- Attestation replaces the reviewer's final approval when it holds. The reviewer still
+  approves every step. Any other commit after the last approved step falls back to
   `final-approve`.
-- The relaxation targets the Claude project adapter, because Claude is the planner/closer
-  (§1). Vendor-neutral routing belongs to ROADMAP 3.4.
-- The approver App gains **Contents: write** on its installation, but uses it only in
-  `ship`. Every other mint keeps today's exact permission set.
-- With approver push in `distinct-account` mode, a default-branch ruleset with **Restrict
-  updates** is required. It bypasses only for repository admins, in pull-request mode.
-  ROADMAP 2.6's required CI check can live in the same ruleset.
+- The lift targets the Claude project adapter, because Claude is the planner/closer.
+  Vendor-neutral routing belongs to ROADMAP 3.4.
+- The approver App gains **Contents: write**. Only `ship` requests it.
+- Approver mode requires an App identity and a default-branch ruleset that the approver
+  cannot bypass. Single-account projects keep human push and merge.
+- **Accepted risk:** credential-bearing code comes from the checkout, as all harness code
+  does today. A malicious branch could mint the approver token without `ship`. The bound
+  is server-side: the token cannot update the default branch. It can still write other
+  branches, tags and releases. Close-out records this in `docs/accepted_risks.md`.
+  The owner may add a tag ruleset.
+
+## Review corrections (2026-11-30)
+
+| Finding | Answer |
+|---------|--------|
+| P1 ruleset check proves nothing about bypass; ambient merge; retargeting | Guard uses `current_user_can_bypass=never` with the approver's token, on push *and* merge; approver mode needs an App identity, so there is no ambient path; retargeting fails server-side; tests cover merge-only config and a retarget |
+| P1 permission read from the governed branch | `ship` reads the keys from the server's default branch; credential code from the checkout is an explicit accepted risk, bounded by the guard |
+| P1 one-commit invariant | Automatic path requires one parent equal to the last approved head; regression with commit + revert |
+| P1 merge not retryable | Phases derived from merged PR and closed tracker; tests for failure before and timeout after acceptance |
+| P2 stacked base | Range starts at merge base with the PR's `base.sha`; end-to-end stacked case |
+| P2 policy format | No format change: lifts live in a new file; customized-upgrade test |
 
 ## Interface (before the implementation)
 
@@ -127,68 +143,66 @@ config/config-keys.tsv
   ship.push   project  human|approver  human  who pushes the plan branch with ship
   ship.merge  project  human|approver  human  who merges PRs into non-default bases
 
-config/command-policy.tsv      prefix  decision  reason  lift
-  lift = "-" | <key>=<value>   # omitted from .claude/settings.json when the key has that value
-  scripts/agentic-flow ship             deny  the human ships  ship.push=approver
-  rtk proxy scripts/agentic-flow ship   deny  the human ships  ship.push=approver
-  (all other rows: lift "-")
+config/command-policy-lifts.tsv (new, payload core/preserve)   prefix  lift
+  scripts/agentic-flow ship             ship.push=approver
+  rtk proxy scripts/agentic-flow ship   ship.push=approver
+  rows whose prefix is absent from command-policy.tsv lift nothing; a bad key/value fails
 
-identity_token <root> <role> [--check] [--contents-write]
-  --contents-write: approver only; request and validate contents:write instead of read
+identity_token <root> <role> [--check] [--contents-write]   # approver only
 
-lifecycle-status.sh, source=final-approval + source=close-out-attestation:
-  PR := the single same-repo PR with head=<brief branch>, base=<brief base>, state open
-        or merged; none or several -> NEEDS-REVIEW
-  close_out_attest(PR head) ok -> READY "attested head …; Actions run … attempt … succeeded"
-  otherwise                    -> NEEDS-REVIEW <attestation reason>, reviewer marker path as today
+ship_authority <key> -> human|approver
+  value of <key> in .agentic-flow/config at the default branch head, read via the API
+  and validated against that revision's config/config-keys.tsv; unreadable -> human
 
-ship <doc> [--wait-review] [--force-gate]   (flags unchanged)
-  ship.push=approver: push via approver token (or origin when no approver identity)
-  end: base != default branch and ship.merge=approver -> merge as approver
-       else -> "Human merge: gh pr merge <n> --repo <repo>"
+ship_guard -> 0 | refuse
+  approver identity present; GET repos/<repo>/rulesets (repo level) and each ruleset:
+  enforcement=active, target=branch, conditions include ~DEFAULT_BRANCH or
+  refs/heads/<default>, rules contain type=update, current_user_can_bypass=="never"
 
-setup: after plan defaults, a "Shipping permissions" prompt for ship.push and ship.merge
-config set|unset ship.*: re-render the command policy after a successful write
+lifecycle, source=final-approval + source=close-out-attestation:
+  PR := the single same-repo PR with head=<branch>, base=<brief base>, open or merged
+  attest(PR head, base=merge-base(PR base.sha, head)) and parents(head)==[last approved]
+    ok -> READY; otherwise NEEDS-REVIEW <reason>, reviewer marker path as today
+
+ship phases: merged PR at head -> done | tracker closed -> pre-merge -> merge | normal
 ```
 
 ## Threat model (one paragraph)
 
-The new trust is a credential that can write the repository's contents. The untrusted
-actors are an agent that misuses `ship`, and a step commit that edits
-`.agentic-flow/config` or `config/command-policy.tsv` to widen permissions. The worst case
-is code landing on `main` without the human. Three things block it. The server-side ruleset
-blocks the App from updating `main` at all. `ship` refuses to push the default branch and
-merges only non-default bases, bound to the attested head. Step commits that edit config or
-policy are reviewed like any other change, and `render-command-policy.sh --check` keeps the
-rendered adapters equal to the committed table. A token is never written to argv, Git
-config, a file, or logs. Single-account mode has no server-side split. That is already the
-recorded accepted risk, and this plan does not widen it beyond the push it allows.
+The new trust is a credential that can write contents. The worst case is code landing on
+`main` without the human. The approver's own token must see `current_user_can_bypass=never`
+on an active Restrict-updates ruleset for the default branch before every push or merge.
+So the guarantee is enforced by GitHub, not by the harness. The permission keys are read
+from the default branch, so a plan-branch edit cannot enable approver mode. Code from the
+checkout can still mint tokens, as it can today; that risk is accepted and bounded by the
+ruleset. Non-default branches, tags and releases remain writable by the App, and the
+accepted-risk entry records that.
 
 ## Failure behavior
 
 | External call | On timeout | On malformed response | On partial success |
 |---------------|-----------|-----------------------|--------------------|
-| PR lookup by branch (lifecycle) | `UNVERIFIED`, no attestation | `NEEDS-REVIEW` | n/a, read-only |
-| Default-branch rules read | refuse push | refuse push | n/a |
-| Token mint `--contents-write` | refuse push (exit 5), no ambient fallback | refuse push | n/a |
-| HTTPS push | `ship` fails; a rerun skips the push when the remote already has the head | n/a | as today |
-| Approver merge | `ship` fails after close-out finish; rerun or human merges | fail | `--match-head-commit` makes a moved head fail rather than merge |
+| PR lookup (lifecycle, ship) | `UNVERIFIED` / exit 5 | `NEEDS-REVIEW` / exit 3 | n/a |
+| Ruleset reads (guard) | refuse | refuse; a missing `current_user_can_bypass` refuses | n/a |
+| Default-branch config read | treat as `human` | treat as `human` | n/a |
+| Token mint `--contents-write` | exit 5, no fallback | refuse | n/a |
+| HTTPS push | fail; a rerun skips the push when the remote has the head | n/a | as today |
+| Approver merge | fail; a rerun finds the merged PR or merges | fail | merge `sha` binds the head; the guard covers the base |
 
-Bounds: PR listing is capped at 100 rows and must be one page. Every `gh`/`curl` call uses
-the existing `review_bounded`/`bounded_gh` limits. The token lives for one `ship` process.
+Bounds: listings are capped at 100 and must fit one page. Every `gh`/`curl` call uses
+`review_bounded`/`bounded_gh`. A token lives for one `ship` process.
 
 ## Out of scope / What NOT to build in this pass
 
 - The controller invoking `ship` (Option B).
-- Any change to who approves steps, or to the reviewer's `final-approve` command.
-- Rendering per-role policy for Codex or OpenCode interactive adapters.
-- Creating the ruleset automatically. ADOPTION documents it; `ship` checks it.
-- An `agentic-flow merge` subcommand; the merge is `ship`'s last phase.
+- Creating rulesets automatically, or protecting tags.
+- Running `clean` after an approver merge.
+- Any change to step review or the reviewer's `final-approve`.
+- Per-role policy for the Codex or OpenCode interactive adapters.
 
 ## Open questions
 
-- Should `ship.merge=approver` also run `agentic-flow clean <plan-id>` after the merge?
-  The default here is no: cleanup removes a worktree the approver may be standing in.
+- None blocking.
 
 ---
 
@@ -199,48 +213,54 @@ the existing `review_bounded`/`bounded_gh` limits. The token lives for one `ship
 Fixtures stub `handoff_gh`, `gh`, `curl` and `git push` as the existing ship and lifecycle
 tests do. Token-shaped fixtures are built with `printf`.
 
-1. **Extra commit falls back.** The PR head is the approved steps, the close-out commit,
-   and one further code commit, with green CI. Lifecycle prints `NEEDS-REVIEW` with the
-   attestation reason. `ship` stops with the `final-approve` instruction and exit 11.
-   After a reviewer marker for that head, `ship --wait-review` reaches `READY` as today.
-2. **Ambiguous PR falls back.** Two open same-repo PRs exist for the branch, or none does.
-   Lifecycle prints `NEEDS-REVIEW` and never calls `close_out_attest`.
-3. **Close-out-only head ships unattended.** The head is the approved steps plus the
-   close-out commit, CI is green, and there is no final-approval comment. `ship` runs
-   `close-out finish`, closes the tracker, and passes `pre-merge` without waiting. The same
-   holds after the PR is merged, for a later `lifecycle-status.sh --verify-evidence`.
-4. **Defaults change nothing.** With both keys unset, all four rendered adapters are
-   byte-identical to the pre-change render, and `render-command-policy.sh --check` passes.
-5. **Lift reaches only the planner's adapter.** With `ship.push=approver`,
-   `.claude/settings.json` lacks only the two `ship` denies. `config/stations/
-   claude.settings.json`, the Codex rules and the OpenCode agent keep every row. The
-   doctor profile check passes for all four. `config unset ship.push` restores the
-   default render.
-6. **Bad policy rows are rejected.** A lift naming an unknown key, an invalid value, or a
-   key that is not `project` tier fails `command_policy_load` with a row number.
-7. **Push guards.** With `ship.push=approver`:
-   - a plan branch equal to the default branch is refused before any network call;
-   - in `distinct-account` mode with no `update` rule on the default branch, the push is
-     refused, and the message names the ADOPTION section;
-   - a mint without `contents:write` in its response is refused, and no ambient push
-     follows.
-8. **Token hygiene.** During an approver push, the stubbed `git` sees no token in its argv.
-   `git config --list` is unchanged after `ship`. No file under the worktree or
-   `$TMPDIR` contains the token. Mints without `--contents-write` request and validate
-   today's exact set.
-9. **Merge routing.** With `ship.merge=approver` and base `phase-x`, `ship` runs
-   `gh pr merge <n> --merge --match-head-commit <head>` as the approver. With base `main`,
-   or with `ship.merge=human`, it prints the human merge line and never calls merge.
-10. **Setup.** `setup` prompts for both keys with their current values. Enter keeps a value.
-   A change runs `config set` and appears in the replay list. The policy is re-rendered.
+1. **Extra commit falls back.** The head is the approved steps, a code commit, then the
+   close-out commit. Lifecycle prints `NEEDS-REVIEW`; `ship` stops with exit 11.
+2. **Net-zero history falls back.** The head is the approved steps, a code commit, its
+   revert, and the close-out commit. The final tree equals a valid close-out, and
+   lifecycle still prints `NEEDS-REVIEW`.
+3. **Ambiguous PR falls back.** No PR, or two same-repo PRs, for the branch. Lifecycle
+   prints `NEEDS-REVIEW` without attesting.
+4. **One-commit close-out ships unattended.** The head adds one close-out commit to the
+   last approved head, CI is green, and there is no final-approval comment. `ship` closes
+   the tracker and passes `pre-merge`. A later `--verify-evidence` after the merge still
+   reports `READY`.
+5. **Stacked base attests.** The brief's base `phase-x` has commits absent from `main`,
+   and the PR's `base.sha` is `phase-x`'s tip. Scenario 4 holds.
+6. **Defaults change nothing.** With both keys unset, all four rendered adapters are
+   byte-identical to the pre-change render.
+7. **Lift reaches only the planner's adapter.** With `ship.push=approver`, only
+   `.claude/settings.json` loses the two `ship` denies. A lifts row with an unknown key or
+   value fails to load. `config unset` restores the default render.
+8. **Customized upgrade.** An adopter whose three-column `command-policy.tsv` has an extra
+   deny row upgrades. The table is preserved, the lifts file arrives, and render and
+   doctor pass with the custom row present in every adapter.
+9. **Branch edits grant nothing.** The plan branch sets `ship.push=approver`, and the
+   default branch says `human`. `ship` uses human mode and makes no mint.
+10. **Guard refuses.** Each of these refuses before any push or merge: no approver
+    identity; no ruleset; a ruleset in `evaluate`; no `update` rule; and
+    `current_user_can_bypass` set to `always`, `pull_requests_only`, `exempt` or absent.
+    This applies with `ship.push=approver`, and with `ship.merge=approver` alone.
+11. **Push hygiene.** The plan branch equals the default branch: refused. During an
+    approver push, `git` argv and `git config --list` hold no token, and no file does.
+    Mints without `--contents-write` request today's exact set.
+12. **Merge routing and retargeting.** With base `phase-x`, `ship` merges with the head
+    `sha`. With base `main`, or with `ship.merge=human`, it prints the human line. If the
+    stub retargets the PR to `main` after the guard, the server refuses the merge. `ship`
+    reports it, prints the human line, and claims no merge.
+13. **Merge resumes.** If the merge fails before acceptance, a rerun with the tracker closed
+    runs `pre-merge` and merges. If the merge times out after acceptance, a rerun finds the
+    merged PR at the head and exits 0 without merging again.
+14. **Setup.** `setup` prompts for both keys. A change runs `config set`, re-renders the
+    policy, and says the value takes effect once it is on the default branch.
 
 ## Invariants
 
-- `git push`, `gh pr merge` and `scripts/agentic-flow token` stay denied in every adapter.
-- Station profiles always carry the full policy, whatever the keys say.
-- No path pushes or merges the default branch except the human.
-- Attestation never weakens a check: if it is not provable, the reviewer path applies.
-- Bash 3.2 compatible; the token exists only in process memory and the askpass pipe.
+- `git push`, `gh pr merge` and `token` stay denied in every adapter; station profiles
+  carry the full policy.
+- No approver push or merge happens without the guard passing, just before it, on the
+  same token.
+- Attestation never accepts what it cannot prove; the reviewer path applies otherwise.
+- `config/command-policy.tsv`'s format is unchanged. Bash 3.2 compatible.
 
 ```agentic-flow-plan
 format: 2
@@ -257,10 +277,10 @@ Base: `main`. Branch `ship-automation`. Each step lands as its own commit, closi
 issue via `Fixes #N`.
 
 ## Definition of done (whole brief)
-Every step's DoD is met, and `make check` and `make test` pass. Manually: with
-`ship.push=approver` and `ship.merge=approver` set through `setup`, Claude runs `ship` on
-this plan. The branch is pushed, the tracker closes after green CI with no reviewer
-comment, and the human only merges into `main`.
+Every step's DoD is met, and `make check` and `make test` pass. The owner adds the
+default-branch ruleset and confirms the probe in ADOPTION refuses the approver. The keys
+are set through `setup` and merged to `main`. Claude then ships the next plan: it pushes,
+the tracker closes after green CI without a reviewer comment, and the human merges.
 
 ## Verification commands
 ```bash
@@ -274,132 +294,125 @@ make test
 
 ---
 
-## s-1 — Attest a close-out-only final head without a reviewer comment
-**Why first:** it removes the reviewer wait for every plan, needs no new permission, and
-the later steps depend on `ship` finishing unattended.
+## s-1 — Attest a one-commit close-out head without a reviewer comment
+**Why first:** it removes the reviewer wait for every plan and needs no new permission.
 
 **Approach:**
-- **`lifecycle-status.sh`:** when `pr_source=source=final-approval` and
-  `review_source=source=close-out-attestation`, resolve the PR from the brief's branch and
-  base before reading comments. Use one bounded `pulls?head=<owner>:<branch>&base=<base>&
-  state=all` listing. Keep same-repo PRs that are open or merged. Exactly one must remain.
-  Run `close_out_attest` on its head. On success, set `READY` with the attestation reason
-  and that PR as the implementation PR. On failure, print `NEEDS-REVIEW <reason>` and fall
-  through to the existing comment path, unchanged.
-- **`ship.sh`:** no logic change. The `NEEDS-REVIEW` loop only runs when attestation fails.
-  Change the printed instruction to say that attestation failed and give the reason.
-- **Docs:** METHODOLOGY.md "Close-out and shipping" step 3, and the Status close-out bullet
-  in `docs/templates/feature-analysis.md` and `security-review.md`. Say that the reviewer
-  runs `final-approve` only when `ship` reports that attestation failed.
+- **`lifecycle-status.sh`:** for `source=final-approval` with
+  `source=close-out-attestation`, resolve the PR with one bounded listing for the brief's
+  branch and base, keeping same-repo open or merged PRs. Exactly one must remain. Attest
+  its head; on failure print `NEEDS-REVIEW <reason>` and fall through to the comment path.
+- **`close-out-attestation.sh`:** take the attestation base revision from the caller. The
+  automatic path passes `merge-base(<PR base.sha>, head)`. If `base.sha` is not local, the
+  result is `UNVERIFIED` with a fetch hint. Also on that path, require
+  `git rev-list --parents -n 1 head` to be `head <last approved head>`. The `url=` path keeps
+  its `main` base and aggregate rule, so historical done docs re-verify unchanged.
+- **Docs:** METHODOLOGY.md close-out step 3 and the Status close-out bullet in
+  `docs/templates/feature-analysis.md` and `security-review.md`. The reviewer runs
+  `final-approve` only when `ship` reports that attestation failed.
 
-**Test:** scenarios 1-3 in `scripts/tests/lifecycle.sh` and the controller `ship` tag.
+**Test:** scenarios 1-5 in `scripts/tests/lifecycle.sh` and the controller `ship` tag.
 
-**DoD:** a close-out-only head with green CI reaches `READY` with no final-approval comment.
-Any other head behaves exactly as today.
+**DoD:** a one-commit close-out head with green CI reaches `READY` with no comment, also
+when stacked. Other heads behave as today.
 **Verify:** `make test-one F=lifecycle`
 **Risks:**
-- After a merge, a branch may be reused by a second PR. Keep "exactly one open or merged"
-  and fall back otherwise.
-- The PR body or title is not evidence; use only the head SHA and the base.
+- After a merge, the base branch moves; use the merged PR's recorded `base.sha`.
 **Red-first:** none
-**Commit:** `Attest close-out-only final heads without a reviewer comment`
+**Commit:** `Attest one-commit close-out heads without a reviewer comment`
 
 ---
 
-## s-2 — Add the shipping permission keys and render them into the planner's policy
-**Why second:** permissions must exist and be visible before any credential uses them.
+## s-2 — Add the shipping permission keys and lift them in the planner's policy
+**Why second:** the permissions must exist before any credential uses them.
 
 **Approach:**
-- **`config/config-keys.tsv`:** add `ship.push` and `ship.merge` as in the Interface.
-- **`config/command-policy.tsv`:** add the `lift` column (`-` on every existing row), and
-  set it on the two `ship` rows.
-- **`command-policy.sh`:** `command_policy_load` accepts four columns, validates each lift
-  against the key registry (key exists, tier `project`, value allowed), and exposes the
-  lifts. Codex and OpenCode renderers and probes ignore lifts.
-- **`render-command-policy.sh`:** for `.claude/settings.json` only, drop rows whose lift
-  matches the effective project config. Put them in the `retired` set, so an earlier
-  render's lifted denies are removed and restored cleanly. `command_policy_profile claude`
-  takes the same lifted set, so doctor agrees.
-- **`config.sh`:** after a successful `config set|unset` of a key that any lift names, run
-  the renderer.
-- **`setup.sh`:** after plan defaults, add a "Shipping permissions" prompt over the
-  `ship.*` keys, with the same retry and replay handling.
-- **Docs:** the Station commands paragraph in `CLAUDE.md` and `AGENTS.md`, and their
-  `templates/harness/` twins. METHODOLOGY.md §8 "Native command policy" describes the lift.
+- **`config/config-keys.tsv`:** add `ship.push` and `ship.merge`.
+- **`config/command-policy-lifts.tsv`:** new data file as in the Interface. Add it to
+  `config/payload.tsv` as `core`, `preserve`, `export`.
+- **`command-policy.sh`:** a lifts loader validates each row's key, tier `project`, and
+  value, and ignores prefixes absent from the policy. `command_policy_load` and the TSV
+  are unchanged.
+- **`render-command-policy.sh`:** for `.claude/settings.json` only, drop rows lifted by the
+  checkout's effective config, and add them to the `retired` set so they toggle cleanly.
+  `command_policy_profile claude` uses the same set.
+- **`config.sh`:** after `config set|unset` of a key named by a lift, run the renderer.
+- **`setup.sh`:** add a "Shipping permissions" prompt over `ship.*` after plan defaults. It
+  states that values take effect from the default branch.
+- **Docs:** CLAUDE.md and AGENTS.md station paragraphs and `templates/harness/` twins.
+  Add METHODOLOGY.md §8 on lifts.
 
-**Test:** scenarios 4-6 and 10 in `hooks` (policy render and check) and `upgrade` (setup
-and config).
+**Test:** scenarios 6-8 and 14 in `hooks` and `upgrade`.
 
-**DoD:** the defaults render byte-identically. With `ship.push=approver`, only the Claude
-project adapter loses the two `ship` denies.
+**DoD:** defaults render byte-identically. A customized adopter upgrades cleanly. With
+`ship.push=approver`, only Claude's project adapter loses the two `ship` denies.
 **Verify:** `make test-one F=hooks`
 **Risks:**
-- Existing adopters' `command-policy.tsv` has three columns. The upgrade candidate carries
-  the new column; the loader must reject a mixed table rather than guess.
-- `config set` must not leave a half-written render; reuse the renderer's atomic `save`.
+- The rendered lift is convenience, not authority; s-3 must not read it.
 **Red-first:** none
 **Commit:** `Add shipping permission keys and lift them for the planner's adapter`
 
 ---
 
-## s-3 — Push the plan branch as the approver
-**Why third:** it needs s-2's key and s-1's unattended finish to be useful.
+## s-3 — Push the plan branch as the approver behind the default-branch guard
+**Why third:** it needs s-2's keys and s-1's unattended finish.
 
 **Approach:**
-- **`identity.sh`:** add `--contents-write` for the `approver` role only. It requests and
-  validates the same set with `contents:"write"`. Every other call is unchanged.
-- **`ship.sh` `ship_push`:** when `ship.push=approver`, refuse if `SHIP_BRANCH` is the
-  repository's default branch (from the repo API). If an approver identity exists, read
-  `repos/<repo>/rules/branches/<default>` and require a rule of type `update`. Mint with
-  `--contents-write`. Push `SHIP_HEAD:refs/heads/SHIP_BRANCH` to
-  `https://github.com/<repo>.git` with `-c credential.helper=` and a `GIT_ASKPASS` helper.
-  The helper reads the token from an inherited pipe or file descriptor, never argv or a
-  file. Skip the key-touch prompt. With no identity (exit 6), push to `origin` as today.
-  Exit 5 never falls back. `ship_remote_at_head` is unchanged.
-- **Docs:** ADOPTION.md "GitHub App role identities" covers the approver App's Contents:
-  write and the default-branch ruleset (Restrict updates; bypass: repository admin, pull
-  request mode; never the App). METHODOLOGY.md §1 and §6 step 2 say the approver may run
-  `ship` when `ship.push=approver`.
+- **`identity.sh`:** add `--contents-write` for the `approver` role only, requesting and
+  validating the same set with `contents:"write"`.
+- **`ship.sh`:** add `ship_authority` and `ship_guard` as in the Interface. Read the
+  default branch name and the config bytes via the API. With `ship.push=approver`:
+  - refuse when there is no approver identity, or when the branch is the default branch;
+  - run `ship_guard`;
+  - mint with `--contents-write`, then push `SHIP_HEAD` to the branch over HTTPS, with
+    `-c credential.helper=` and a `GIT_ASKPASS` helper that reads the token from an
+    inherited descriptor.
 
-**Test:** scenarios 7 and 8 under the controller `ship` tag, with the askpass helper run
-against a stubbed `git`.
+  Otherwise push exactly as today.
+- **Docs:** ADOPTION.md "GitHub App role identities": Contents: write for the approver; the
+  default-branch ruleset (Restrict updates; bypass only repository admins, pull-request
+  mode; never the App). Add a safe probe: an identical ruleset on a scratch branch, where
+  the approver's merge of a scratch PR must be refused. METHODOLOGY.md §1 and §6.
 
-**DoD:** with `ship.push=approver`, `ship` pushes with the approver token or refuses with a
-named reason. With `human`, behavior is unchanged.
+**Test:** scenarios 9-11 under the controller `ship` tag.
+
+**DoD:** approver pushes happen only after the guard passes on the same token. Otherwise
+`ship` refuses with a named reason, or behaves as today.
 **Verify:** `make test-one F=controller S=ship`
 **Risks:**
-- `rtk` or user Git config may add credential helpers; `-c credential.helper=` clears
-  them for this one command.
-- `ship_remote_at_head` compares `origin`'s push URL; the HTTPS URL must resolve to the
-  same repository, or the push is refused.
+- User Git config may add credential helpers; clear them for this one command.
 **Red-first:** none
-**Commit:** `Push the plan branch with the approver identity when configured`
+**Commit:** `Push the plan branch as the approver behind the default-branch guard`
 
 ---
 
-## s-4 — Merge non-default bases as the approver
-**Why last:** it runs after `pre-merge`, which needs every earlier step.
+## s-4 — Merge non-default bases as the approver, resumably
+**Why last:** it runs after `pre-merge` and reuses s-3's guard.
 
 **Approach:**
-- **`ship.sh` end of `ship_run`:** after `pre-merge` passes and salvage refs are deleted, if
-  `ship.merge=approver` and `SHIP_BASE` differs from the default branch, run `gh pr merge
-  <n> --repo <repo> --merge --match-head-commit SHIP_HEAD`. Use the approver token from
-  `--contents-write`, or ambient `gh` with no identity. Print the merged PR and the
-  `clean` command. Otherwise print today's human merge line.
-- **Docs:** CLAUDE.md, AGENTS.md and their templates say: "the approver pushes and merges
-  non-default bases when configured; the human merges into the default branch".
-  METHODOLOGY.md §1's Human row and the §6 close-out text get the same change. Add a
-  CHANGELOG entry for s-1 to s-4.
+- **`ship.sh` `ship_pr`:** list open and merged PRs for the branch. A merged PR whose head
+  is `SHIP_HEAD` and whose base is `SHIP_BASE` means done: print it and the `clean`
+  command, exit 0. More than one candidate is an error.
+- **`ship_run`:** if the tracker journal is `closed`, skip prep, the close-out loop and
+  `finish`, and run `ship_lifecycle pre-merge`. Then, in all cases, if `ship.merge=approver`
+  and the PR's freshly read base is not the default branch, run `ship_guard`. Merge through
+  the REST merge endpoint with `sha=SHIP_HEAD`, using a `--contents-write` token. On
+  refusal or error, report it and print the human merge line. Otherwise print today's
+  human merge line.
+- **Docs:** CLAUDE.md, AGENTS.md and their templates say the approver pushes and merges
+  non-default bases when configured, and the human merges the default branch. Update
+  METHODOLOGY.md §1's Human row. Add a CHANGELOG entry and the accepted-risk entry text
+  for close-out.
 
-**Test:** scenario 9 under the controller `ship` tag.
+**Test:** scenarios 10 (merge-only), 12 and 13 under the controller `ship` tag.
 
-**DoD:** a stacked plan's PR is merged by `ship` when configured. A `main`-based PR never is.
+**DoD:** a stacked plan's PR is merged by `ship` when configured, and a rerun is safe at
+every phase. A default-branch PR is never merged by `ship`.
 **Verify:** `make test-one F=controller S=ship`
 **Risks:**
-- The base can change after `ship` read the brief. Re-read the PR's `baseRefName`
-  immediately before merging, and refuse if it is the default branch.
+- A timeout can hide a completed merge; only the merged-PR lookup decides.
 **Red-first:** none
-**Commit:** `Merge non-default bases as the approver when configured`
+**Commit:** `Merge non-default bases as the approver and resume after close-out`
 
 ---
 
