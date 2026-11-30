@@ -1,7 +1,7 @@
 <!-- TRIAGE (first pass · 2026-11-30) -->
 > **Type:** Feature · **Status:** 🟦 Proposal
 > **Assurance:** Strict
-> A new `approver-ship` command lets the approver push the plan branch, finish close-out after green CI, and merge non-default bases, using only the approver App's token after a server-side guard. A head that adds exactly one close-out commit is attested automatically, so no reviewer final approval is needed. `ship` stays the human's. Permissions are project keys asked by `setup` and read from the default branch. Revised twice after review on 2026-11-30; draft for approval; nothing is executed.
+> A new `approver-ship` command lets the approver push the plan branch, finish close-out after green CI, and merge non-default bases, using only the approver App's token after a server-side guard. A head that adds exactly one close-out commit is attested automatically, so no reviewer final approval is needed. `ship` stays the human's. Permissions are project keys asked by `setup` and read from the default branch. Revised three times after review on 2026-11-30; draft for approval; nothing is executed.
 
 # Feature — Approver-driven shipping
 
@@ -63,9 +63,18 @@ as stacked phase branches. Which of these the approver may do should be chosen i
    - `ship` stays the human's: ambient credentials, as today. It is denied to every agent
      and never lifted. Your existing deny is the explicit human authorization for ambient
      credentials.
-   - `approver-ship <doc>` runs the same phases but makes every GitHub write with the
-     approver App's token. It never uses ambient Git or `gh` credentials. Without an
-     approver identity it refuses.
+   - `approver-ship <doc>` runs the same phases, but every GitHub call uses an approver App
+     token. It never uses ambient Git or `gh` credentials, and without an approver identity
+     it refuses. It uses three token kinds, each minted with an exact, validated permission
+     set:
+     - **read**: adds `actions:read`, so CI evidence is readable in private repositories.
+       It is passed to the lifecycle subprocess as `GH_TOKEN` and re-minted at least every
+       30 minutes.
+     - **metadata write**: today's approver set, for PR creation and the tracker close.
+     - **contents write**: for push and merge only.
+
+     `approver-ship` sets `AGENTIC_REQUIRE_IDENTITY=approver`. `handoff_identity` then
+     refuses the ambient-login fallback instead of using it.
 3. **Authority from the default branch.** `approver-ship` reads `ship.push` and
    `ship.merge` from the default branch on the server, with the approver token. There are
    three outcomes: `approver`, `human`, and `unknown`. `unknown` (unreadable or invalid)
@@ -77,9 +86,21 @@ as stacked phase branches. Which of these the approver may do should be chosen i
    default. A new `config/command-policy-lifts.tsv` lifts it for `.claude/settings.json`
    only, when `ship.push` *or* `ship.merge` is `approver` in the checkout. The lift is
    convenience only: a wrongly lifted adapter reaches a command whose authority still comes
-   from the server.
-5. **The default-branch guard, on the mutating token.** Before each push and each merge:
-   mint a `contents:write` token, run the guard with that token, then mutate with it. The
+   from the server. A preserved, customized policy may lack the new deny rows while its
+   upgrade candidate is pending. So `approver-ship` first checks that every rendered
+   non-planner policy denies it: the station profiles, the Codex rules and the OpenCode
+   agent. If any does not, it refuses before any call, so the command is unusable until
+   the denies are active.
+5. **The default-branch guard, on the ref-changing token.** The guard protects every use of
+   a contents-write token, and those are used only to push and merge. Metadata writes
+   cannot change a ref, so they are not guarded: PR creation, the PR body, and the tracker
+   comment and close. The guard runs twice:
+   - as a preflight at start, before any write, for each phase that is set to `approver`;
+   - immediately before each push or merge: mint the contents-write token, run the guard
+     with that token, then push or merge with it.
+
+   A merge-phase refusal after the tracker closed means the ruleset changed during the
+   run. That refusal changes no ref and is resumable. The
    guard reads GitHub's effective rules for the default branch, which already apply include
    and exclude. It needs an `update` rule from a ruleset whose details report
    `current_user_can_bypass` as `never`. Anything else refuses, including a missing field.
@@ -116,7 +137,8 @@ No change.
 
 - Attestation replaces the reviewer's final approval when it holds; otherwise `final-approve`.
 - The lift targets the Claude project adapter, because Claude is the planner/closer.
-- The approver App gains **Contents: write**. Only `approver-ship` requests it.
+- The approver App gains **Contents: write** and **Actions: read**. Only `approver-ship`
+  requests them, and existing mints keep today's exact set.
 - Approver mode requires an App identity and a default-branch ruleset the approver cannot
   bypass. Single-account projects keep `ship` only.
 - **Accepted risks** (recorded at close-out in `docs/accepted_risks.md`):
@@ -141,6 +163,9 @@ No change.
 | 2 | Wrong non-default target | Fresh base must equal the brief's base; post-merge re-read detects a racing retarget; phase-x→phase-y case |
 | 2 | Merge-only blocked by policy | The lift applies when either key is `approver`; with human push, `approver-ship` resumes only from a pushed head |
 | 2 | Guard order | Mint, guard with that token, mutate with it |
+| 3 | App token cannot read private CI | A read token with `actions:read` for `ship_ci` and the lifecycle subprocess; `--check-guard` also reads runs; a private-adopter check in the DoD |
+| 3 | Preserved policy lacks the new denies | `approver-ship` refuses unless every non-planner rendered policy denies it; test with the candidate pending |
+| 3 | Guard scope unclear | The guard covers contents-write tokens (push, merge); metadata writes use the approver set; a preflight guard runs before any write; handoff refuses ambient fallback |
 
 ## Interface (before the implementation)
 
@@ -156,14 +181,23 @@ config/command-policy.tsv: new deny rows (scripts/, ./scripts/, bare, rtk proxy)
 config/command-policy-lifts.tsv (new; core/preserve)   prefix  lift
   each approver-ship row twice: ship.push=approver and ship.merge=approver (any match lifts)
 
-identity_token <root> approver [--check] [--contents-write]
+identity_token <root> <role> [--check]                       # today's set, unchanged
+identity_token <root> approver [--check] --ship-read          # contents/metadata/issues/
+                                                              # pull_requests/actions: read
+identity_token <root> approver [--check] --contents-write     # today's set, contents:write
 
-ship_authority <key> -> approver | human | unknown     # default branch, approver token
+handoff_identity: AGENTIC_REQUIRE_IDENTITY=<role> turns "no identity" (6) into 5
+
+approver-ship start: policy self-check -> authority -> preflight guard -> phases
+ship_authority <key> -> approver | human | unknown     # default branch, read token
 ship_guard <token> -> 0 | refuse
   GET rules/branches/<default>: some rule type=update with a ruleset_id;
   GET rulesets/<id>: enforcement=active and current_user_can_bypass=="never"
+  --check-guard also lists workflow runs with a read token
 
-each mutation: token := mint --contents-write; ship_guard token; mutate with token
+push|merge: token := mint --contents-write; ship_guard token; push|merge with token
+reads (ship_ci, lifecycle via GH_TOKEN): --ship-read token, re-minted every <=30 min
+metadata writes (PR create/edit, handoff close): approver set via handoff_identity
 ```
 
 ## Threat model (one paragraph)
@@ -184,7 +218,8 @@ after the fact.
 | PR lookup | `UNVERIFIED` / exit 5 | `NEEDS-REVIEW` / exit 3 | n/a |
 | Authority read | `unknown`, exit 5, no mutation | `unknown`, exit 5 | n/a |
 | Effective rules / ruleset | refuse | refuse, including a missing field | n/a |
-| Mint `--contents-write` | exit 5, no fallback | refuse | n/a |
+| Any approver mint | exit 5, no fallback | refuse | n/a |
+| Workflow runs with the read token | exit 5 | exit 5; a 404 names Actions: read | n/a |
 | HTTPS push | fail; a rerun skips the push when the remote has the head | n/a | as today |
 | Merge | fail; a rerun finds the merged PR or merges | fail | post-merge base re-read |
 
@@ -231,15 +266,21 @@ and each scenario asserts the log exactly.
    lifts row with a bad key or value fails to load.
 8. **Customized upgrade.** A preserved custom three-column table plus the new lifts file
    renders. Doctor reports the missing `approver-ship` deny rows as an unresolved
-   candidate.
+   candidate. While the candidate is pending:
+   - the rendered station profiles, Codex rules and OpenCode agent are asserted to lack
+     the deny;
+   - `approver-ship` refuses with exit 3, naming the candidate, and the mutation log
+     stays empty.
+
+   After the candidate is merged and rendered, `approver-ship` proceeds.
 9. **Authority.** Mutation logs for each case:
    - the branch says `approver` and the server says `human`, with the remote lacking the
      head: no mutations; the exit says the human pushes;
    - the server is unreadable, or the server copy is invalid: exit 5, no mutations;
    - push is `human`, merge is `approver`, and the remote is at the head: the only
      mutations are the tracker close (as approver) and the merge.
-10. **Guard refuses.** Each case refuses before any mutation, with the mint logged and
-    nothing else:
+10. **Guard refuses.** At preflight, each case refuses before any write. Only mints and
+    reads are logged:
     - no approver identity;
     - no effective `update` rule, including the default branch matching both include and
       exclude;
@@ -248,10 +289,19 @@ and each scenario asserts the log exactly.
     - `current_user_can_bypass` set to `always`, `pull_requests_only`, `exempt`, or
       missing.
 
-    Each case runs for both push and merge.
-11. **Order and hygiene.** The log shows mint, guard, then mutation, with the guard's
-    request carrying the same token as the mutation. `git` argv, `git config --list` and
-    files contain no token. A plan branch equal to the default branch is refused.
+    Each case runs for both push and merge. If the ruleset changes after preflight, so
+    the merge-phase guard refuses after the tracker closed, the log holds the metadata
+    writes and no ref change. A rerun resumes at the merge phase.
+11. **Order and hygiene.** Every push and merge is preceded, in order, by its own mint and
+    a guard request carrying the same token. Metadata writes carry the approver-set token;
+    reads carry the read token. `git` argv, `git config --list` and files contain no token.
+    A plan branch equal to the default branch is refused.
+15. **Private CI and identity.** Two cases:
+    - The runs endpoint returns 404 to a token without `actions:read`: exit 5, naming
+      Actions: read. With the read token, `ship_ci` and the lifecycle subprocess both
+      succeed, and the stub sees the read token on both.
+    - The approver identity file is removed mid-run: the tracker close exits 5, and no
+      ambient `gh api user` call happens.
 12. **Base.** Two cases:
     - The PR moved from `phase-x` to `phase-y` before the fresh read: refused, no merge.
     - The stub retargets the PR between the read and the merge: the merge happens. The
@@ -265,7 +315,9 @@ and each scenario asserts the log exactly.
 ## Invariants
 
 - No agent adapter can run `ship`. `approver-ship` never uses ambient credentials.
-- Every `approver-ship` mutation follows a passing guard on the same freshly minted token.
+- Every contents-write token is minted for exactly one push or merge, and used only after
+  a guard passes on that token. No other `approver-ship` write can change a ref.
+- `approver-ship` never runs while a non-planner rendered policy lacks its deny.
 - Attestation never accepts what it cannot prove.
 - `config/command-policy.tsv`'s format is unchanged. Bash 3.2 compatible.
 
@@ -286,7 +338,8 @@ issue via `Fixes #N`.
 ## Definition of done (whole brief)
 Every step's DoD is met, and `make check` and `make test` pass. The owner adds the
 default-branch ruleset. `approver-ship --check-guard` passes with the real approver
-installation token. It fails after temporarily adding the App as a bypass actor. The
+installation token. It fails after temporarily adding the App as a bypass actor. It also
+passes on one private adopter repository, which proves the read token reads CI. The
 keys are set through `setup` and merged to `main`. Claude then runs `approver-ship` on the
 next plan, and the human only merges.
 
@@ -365,28 +418,34 @@ project adapter. `ship` is never lifted.
 **Why third:** it needs s-2's denies and keys, and s-1's unattended finish.
 
 **Approach:**
-- **`identity.sh`:** add `--contents-write` for `approver` only.
-- **`ship.sh`:** add the `approver-ship` dispatch, sharing `ship`'s phases, with
-  `HANDOFF_TOKEN` and every `gh` call on approver tokens. Refuse without an approver
-  identity. Add `ship_authority` and `ship_guard` per the Interface.
-  - With push `approver`: refuse when the branch is the default branch. Mint, guard with
-    that token, then push `SHIP_HEAD` over HTTPS with `-c credential.helper=` and a
-    `GIT_ASKPASS` helper reading the token from an inherited descriptor. Create the PR with
-    a fresh approver token.
+- **`identity.sh`:** add `--ship-read` and `--contents-write`, both for `approver` only, each
+  with its own exact validated set.
+- **`handoff.sh`:** `handoff_identity` honors `AGENTIC_REQUIRE_IDENTITY`.
+- **`ship.sh`:** add the `approver-ship` dispatch, sharing `ship`'s phases. Refuse without an
+  approver identity. Startup order is the policy self-check, then `ship_authority` and the
+  preflight guard (per the Interface), then the phases. Token use:
+  - `ship_ci` and the lifecycle subprocess get a read token through `GH_TOKEN`;
+  - PR create and edit, and close-out's handoff, use the approver set, with
+    `AGENTIC_REQUIRE_IDENTITY=approver` exported.
+  - With push `approver`: refuse when the branch is the default branch. Mint the
+    contents-write token, guard with it, then push `SHIP_HEAD` over HTTPS with
+    `-c credential.helper=` and a `GIT_ASKPASS` helper reading the token from an inherited
+    descriptor.
   - With push `human`: continue only if the remote branch already has the head and a PR
     exists; otherwise stop with "the human runs `ship`".
   - With `unknown`: exit 5 before any mutation.
-- **`--check-guard`:** mint and guard only, then print the effective rule, the ruleset ID and
-  `current_user_can_bypass`.
+- **`--check-guard`:** mint and guard only, list the workflow's runs with a read token, then
+  print the effective rule, the ruleset ID, `current_user_can_bypass` and the run count.
+  It makes no write.
 - **`agentic-flow`:** usage line and dispatch.
-- **Docs:** ADOPTION.md covers Contents: write for the approver, the ruleset (Restrict
+- **Docs:** ADOPTION.md covers Contents: write and Actions: read for the approver, the ruleset (Restrict
   updates; bypass only repository admins, pull-request mode; never the App), and the
   `--check-guard` verification. Update METHODOLOGY.md §1 and §6.
 
-**Test:** scenarios 9-11 under the controller `ship` tag.
+**Test:** scenarios 8 (self-check), 9-11 and 15 under the controller `ship` tag.
 
 **DoD:** every approver push follows mint → guard → push on one token. No ambient
-credential is reachable from `approver-ship`.
+credential is reachable from `approver-ship`, and CI evidence reads use the read token.
 **Verify:** `make test-one F=controller S=ship`
 **Risks:**
 - The effective-rules response shape is confirmed live via `--check-guard`, and the
