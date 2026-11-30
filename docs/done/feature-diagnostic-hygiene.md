@@ -1,5 +1,5 @@
 <!-- TRIAGE (first pass · 2026-11-29) -->
-> **Type:** Feature · **Status:** 🟦 Proposal
+> **Type:** Feature · **Status:** ✅ Done
 > **Assurance:** Standard
 > Phase 5 of `product-harness-configurability.md` (area I, part 1). The repo is public, and
 > the controller's diagnostic footer posts absolute checkout paths: the #239 escalation did
@@ -11,8 +11,7 @@
 # Feature — Diagnostic hygiene for forge comments
 
 ## Tracker
-- [ ] D-1 Make the diagnostic footer pathless, give each stop a working next step, and bound the note — open
-
+- [x] d-1 — #243; approved=a6948eb9627fa9eafcf0670bc894145a72ec4762; submissions=a6948eb9627fa9eafcf0670bc894145a72ec4762
 ---
 
 # Part A — Analysis
@@ -324,10 +323,10 @@ unchanged. `make test-one F=controller S=ledger,launch,recovery` and `make check
 - **Tracking issue:** url=https://github.com/wabkebab/agentic-flow/issues/243
 - **Approval:** status=approved; by=wabkebab; at=2026-11-30; rev=94bf69f50573705f74d7f6e2141591ed81f3b56b
 - **Implementation head:** source=pr-head
-- **Implementation PR:** pending
+- **Implementation PR:** source=final-approval
 - **Verification evidence:** source=final-approval-run
 - **Review verdict:** source=close-out-attestation
-- **Memory:** pending
+- **Memory:** status=n/a
 - Close-out: `ship` finalizes Status and Tracker, sets TRIAGE to Done, and commits this
   document's move and the updated index before the first push. It opens the PR and
   waits for CI. The reviewer runs `final-approve` to record the PR, head, and run attempt

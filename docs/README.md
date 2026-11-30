@@ -114,6 +114,7 @@ TRIAGE header. Don't edit between the markers by hand.
 | feature-ci-as-authority | Feature | ✅ Done | done |
 | feature-config-surface | Feature | ✅ Done | done |
 | feature-deterministic-stations | Feature | ✅ Done | done |
+| feature-diagnostic-hygiene | Feature | ✅ Done | done |
 | feature-distinct-identities | Feature | ✅ Done | done |
 | feature-export-banner-leak | Feature | ✅ Done | done |
 | feature-flow-ergonomics | Feature | ✅ Done | done |
@@ -133,7 +134,6 @@ TRIAGE header. Don't edit between the markers by hand.
 | feature-uninstall | Feature | ✅ Done | done |
 | feature-upgrade-surface | Feature | ✅ Done | done |
 | product-roadmap-history | Product Analysis | ✅ Decided | done |
-| feature-diagnostic-hygiene | Feature | 🟦 Proposal | inprogress |
 | feature-role-signing | Feature | 🟦 Proposal | inprogress |
 | product-harness-configurability | Product Analysis | ✅ Decided | inprogress |
 | product-harness-factory-optimization | Product Analysis | ✅ Decided | inprogress |
