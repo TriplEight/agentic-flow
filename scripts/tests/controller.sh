@@ -1290,7 +1290,7 @@ base: phase-x
   printf '%s\n' "$head" > "$fixture/head"
   reset_stacked_ship() {
     reset_approver_ship human approver
-    cp "$fixture/head" "$fixture/remote"
+    printf '%s\n' "$head" > "$fixture/remote"
     approver_fixture_pr
   }
   check_merge_ledger() {
@@ -1339,7 +1339,7 @@ base: phase-x
   check_merge_ledger 0
 
   reset_stacked_ship
-  cp "$fixture/pr" "$fixture/merged-list"
+  mv "$fixture/pr" "$fixture/merged-list"
   jq '.[0] |= (.number=4 | .url="https://github.com/owner/repo/pull/4")' "$fixture/merged-list" > "$fixture/pr"
   run_approver_ship
   [ "$rc" = 3 ] && [ ! -s "$fixture/mutations" ] && grep -Fq 'ambiguous PR listing' "$fixture/out" ||
