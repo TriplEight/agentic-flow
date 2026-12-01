@@ -36,6 +36,10 @@ PID and log. Add `--wait-human [<max-s>]` to resume in-process after a human cle
 resumable hold or answers an escalation. Use `status <plan-id|doc>` for offline progress
 and the next action, or add `--watch` to follow the plan in a terminal. States live in
 `METHODOLOGY.md` §6.
+The `Shipping permissions` section in setup controls the local `approver-ship` deny in
+Claude's project settings. Either key set to `approver` lifts that deny for the interactive
+planner. Approver shipping takes its authority from the default branch. The human runs
+`ship`, and both commands stay denied in controller stations.
 Before the first push, run `close-out prep <doc>`
 and commit the staged close-out. The human runs `ship <doc> --wait-review` to push once
 and open the PR.

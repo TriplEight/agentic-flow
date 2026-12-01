@@ -1015,6 +1015,66 @@
       "action": "shell",
       "resource": "git-opencode commit * --no-verify",
       "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "scripts/agentic-flow approver-ship",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "scripts/agentic-flow approver-ship *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "./scripts/agentic-flow approver-ship",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "./scripts/agentic-flow approver-ship *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "agentic-flow approver-ship",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "agentic-flow approver-ship *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "rtk proxy scripts/agentic-flow approver-ship",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "rtk proxy scripts/agentic-flow approver-ship *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "rtk proxy ./scripts/agentic-flow approver-ship",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "rtk proxy ./scripts/agentic-flow approver-ship *",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "rtk proxy agentic-flow approver-ship",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "rtk proxy agentic-flow approver-ship *",
+      "effect": "deny"
     }
   ]
 }

@@ -103,6 +103,46 @@ sub load_registry {
     }
 }
 
+sub policy_lifts {
+    my ($source, $bytes) = @_;
+    my ($header, @rows) = lines($bytes, $source);
+    defined $header && $header eq "prefix\tlift\n"
+        or error(2, "$source:1: invalid command policy lifts header");
+    my (@lifts, %seen);
+    my $line = 1;
+    for my $row (@rows) {
+        ++$line;
+        chomp $row;
+        my ($prefix, $key, $value) = $row =~
+            m{\A([a-zA-Z0-9_./-][a-zA-Z0-9_.~/:*=-]*(?: [a-zA-Z0-9_.~/:*=-]+)*)\t($key_pattern)=([^\t]+)\z};
+        defined $prefix && length($prefix) <= 200 && !$seen{$row}++
+            or error(2, "$source:$line: invalid command policy lift");
+        $prefix !~ m{(?:\A| )(?:[^ ]*/)?agentic-flow ship(?=\z| |\*|:)}
+            or error(2, "$source:$line: ship policy cannot be lifted");
+        my $entry = $keys{$key} or error(2, "$source:$line: unknown lift key $key");
+        $entry->{tier} eq 'project' or error(2, "$source:$line: lift key $key must have project tier");
+        valid_value($entry->{type}, $value)
+            or error(2, "$source:$line: invalid lift value for $key");
+        push @lifts, [$prefix, $key, $value];
+    }
+    return @lifts;
+}
+
+sub resolve_policy_lifts {
+    my ($source) = @_;
+    my $bytes = file_bytes($source);
+    defined $bytes or error(5, "$source: missing command policy lifts");
+    my @lifts = policy_lifts($source, $bytes);
+    my ($values) = read_layer(project_bytes() // '', $project, 'project', 0);
+    my (%prefixes, %active);
+    for my $lift (@lifts) {
+        my ($prefix, $key, $value) = @$lift;
+        $prefixes{$prefix} = 1;
+        $active{$prefix} = 1 if ($values->{$key} // $keys{$key}{default}) eq $value;
+    }
+    return {prefixes => [sort keys %prefixes], active => [sort keys %active]};
+}
+
 sub read_layer {
     my ($bytes, $source, $layer, $ci) = @_;
     my (%entries, %listed, %seen);
@@ -389,7 +429,8 @@ sub template {
 # Change one with: agentic-flow config set <key> <value>   then review and commit.
 # Tiers: plan = frozen into each plan at approval · project = this file only ·
 #        operator = may be overridden per machine (~/.config, AGENTIC_FLOW_*).
-# Not configurable: merge, ship and hold-clear stay human-only; see C-1's floor table.
+# Approver shipping takes its settings from the default branch. The human runs ship,
+# clears holds, and merges pull requests targeting the default branch.
 HEADER
 }
 
@@ -401,7 +442,7 @@ sub append_entries {
 }
 
 sub atomic_edit {
-    my ($file, $scope, $edit) = @_;
+    my ($file, $scope, $edit, $after_edit) = @_;
     my $dir = dirname($file);
     if (!-d $dir) {
         eval { make_path($dir, {mode => $scope eq 'operator' ? 0700 : 0777}); 1 }
@@ -413,7 +454,10 @@ sub atomic_edit {
     flock($lock, LOCK_EX | LOCK_NB) or error(5, "$dir: cannot lock config directory: $!");
     my $old = file_bytes($file);
     my $new = $edit->($old);
-    return if !defined $new || (defined $old && $old eq $new);
+    if (!defined $new || (defined $old && $old eq $new)) {
+        $after_edit->() if $after_edit;
+        return;
+    }
     length($new) <= $byte_limit or error(2, "$file:1: file exceeds 64 KiB");
     read_layer($new, $file, $scope, 0);
     my ($out, $temp) = eval { tempfile('.config.XXXXXXXX', DIR => $dir, UNLINK => 1) };
@@ -428,6 +472,7 @@ sub atomic_edit {
     chmod $perm, $out or error(5, "$temp: $!");
     close $out or error(5, "$temp: $!");
     rename $temp, $file or error(5, "$file: $!");
+    $after_edit->() if $after_edit;
 }
 
 sub init_config {
@@ -473,9 +518,26 @@ sub change {
         or error(2, "invalid value for $key (expected " . range_text($entry->{type}) . ')');
     my $file = $scope eq 'project' ? $project : $operator;
     $file ne '' or error(5, 'operator scope requires a GitHub origin and a config home');
+    my $after_edit;
+    if ($scope eq 'project' && defined(my $renderer = $ENV{AGENTIC_CONFIG_POLICY_RENDERER})) {
+        my $source = "$root/config/command-policy-lifts.tsv";
+        my $bytes = file_bytes($source);
+        if (defined $bytes && grep { $_->[1] eq $key } policy_lifts($source, $bytes)) {
+            # Keep the project config lock through rendering so config changes
+            # cannot publish a policy based on an older value.
+            $after_edit = sub {
+                local $ENV{AGENTIC_PROJECT_ROOT} = $root;
+                system { $renderer } $renderer;
+                $? == 0 or error(5, 'could not render command policy after config change');
+            };
+        }
+    }
     if ($action eq 'unset' && !lstat $file) {
-        return if $! == ENOENT;
-        error(5, "$file: $!");
+        $! == ENOENT or error(5, "$file: $!");
+        if (!$after_edit || !-d dirname($file)) {
+            $after_edit->() if $after_edit;
+            return;
+        }
     }
     atomic_edit($file, $scope, sub {
         my ($old) = @_;
@@ -492,7 +554,7 @@ sub change {
         }
         $old .= "\n" if length($old) && $old !~ /\n\z/;
         return $old . "$new\n";
-    });
+    }, $after_edit);
 }
 
 my $action = shift(@args) // 'list';
@@ -514,6 +576,9 @@ if ($action eq 'init') {
     init_config(@args);
 } elsif ($action eq 'set' || $action eq 'unset') {
     change($action, @args);
+} elsif ($action eq 'policy-lifts') {
+    @args == 0 or usage();
+    print $json->encode(resolve_policy_lifts("$root/config/command-policy-lifts.tsv")), "\n";
 } elsif ($action eq 'diagnose') {
     my $bytes = project_bytes();
     if (!defined $bytes) {

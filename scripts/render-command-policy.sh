@@ -10,11 +10,18 @@ LIB=$(cd "$(dirname "$0")/lib" && pwd -P)
 mode=${1:-write}
 case "$#:$mode" in 0:write|1:--check) ;; *) echo 'usage: render-command-policy.sh [--check]' >&2; exit 2 ;; esac
 command_policy_load "$ROOT/config/command-policy.tsv"
+lifts=$(command_policy_lifts "$ROOT")
+orphaned=$(jq -r --argjson prefixes "$COMMAND_POLICY_PREFIXES" '(.prefixes - $prefixes)[]' <<< "$lifts")
+if [ "$mode" = --check ] && [ -n "$orphaned" ]; then
+  printf 'command policy lifts name prefixes absent from config/command-policy.tsv:\n%s\n' "$orphaned" >&2
+  exit 2
+fi
 old_prefixes='[]'
 rules_file="$ROOT/config/stations/command-policy.rules"
 if [ -f "$rules_file" ] && [ "$(wc -c < "$rules_file")" -le 200000 ]; then
   snapshot=$(sed -n '2s/^# Policy prefixes: //p' "$rules_file")
-  if [ -n "$snapshot" ] && jq -e 'type=="array" and length<=256 and
+  # 256 adopter rows and six built-in denies.
+  if [ -n "$snapshot" ] && jq -e 'type=="array" and length<=262 and
     all(.[]; type=="string" and length<=200 and test("^[a-zA-Z0-9_./-][a-zA-Z0-9_.~/:* =-]*$"))' \
     <<< "$snapshot" >/dev/null 2>&1 &&
     COMMAND_POLICY_PREFIXES="$snapshot" command_policy_codex | cmp -s "$rules_file" -; then
@@ -49,7 +56,7 @@ save() { # relative path; scratch/rendered contains the new bytes
 }
 
 render_claude() {
-  jq --argjson rules "$claude" --argjson retired "$retired_claude" '
+  jq --argjson rules "$2" --argjson retired "$3" '
     if type != "object" or (.permissions != null and (.permissions | type) != "object") or
        (.permissions.deny != null and (.permissions.deny | type) != "array")
     then error("invalid Claude permissions shape") else . end |
@@ -108,7 +115,7 @@ old_claude=$(COMMAND_POLICY_PREFIXES="$old_prefixes" command_policy_claude)
 old_opencode=$(COMMAND_POLICY_PREFIXES="$old_prefixes" command_policy_opencode)
 retired_claude=$(jq -cn --argjson old "$old_claude" --argjson new "$claude" '$old-$new')
 retired_opencode=$(jq -cn --argjson old "$old_opencode" --argjson new "$opencode" '$old-$new')
-render_claude config/stations/claude.settings.json
+render_claude config/stations/claude.settings.json "$claude" "$retired_claude"
 jq --argjson rules "$opencode" --argjson retired "$retired_opencode" '
   .permissions |= reduce $rules[] as $rule ((. // []) - $retired;
     map(select(.action!=$rule.action or .resource!=$rule.resource)) + [$rule])' \
@@ -117,7 +124,12 @@ save config/stations/opencode.json
 command_policy_codex > "$scratch/rendered"
 save config/stations/command-policy.rules
 
-case " $scopes " in *" claude "*) render_claude .claude/settings.json ;; esac
+case " $scopes " in *" claude "*)
+  project_claude=$(command_policy_claude "$(jq -c .active <<< "$lifts")")
+  retired_project_claude=$(jq -cn --argjson old "$old_claude" --argjson full "$claude" \
+    --argjson project "$project_claude" '($old + $full) - $project')
+  render_claude .claude/settings.json "$project_claude" "$retired_project_claude" ;;
+esac
 case " $scopes " in *" opencode "*)
   jq -nr --argjson rules "$opencode" '$rules[] | "    " + (.resource|tojson) + ": deny"' > "$scratch/bash"
   for agent in "$ROOT"/.opencode/agent/*.md; do

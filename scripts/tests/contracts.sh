@@ -2517,7 +2517,7 @@ printf 'packet_words:801\n' > "$MEASURE_FIX/events/full.events"
 :
 
 config_contract_tests() (
-  local fixture="$TMP/config-contract" cli="$ROOT/scripts/agentic-flow" project operator key message rev bytes
+  local fixture="$TMP/config-contract" cli="$ROOT/scripts/agentic-flow" project operator key message rev bytes key_count
   mkdir -p "$fixture/project/config" "$fixture/home"
   export HOME="$fixture/home" XDG_CONFIG_HOME="$fixture/operator"
   unset CI AGENTIC_FLOW_PACKET_WORD_LIMIT AGENTIC_FLOW_CONTROLLER_TURN_CAP AGENTIC_FLOW_BUDGET_WALL_SCALE
@@ -2529,6 +2529,7 @@ config_contract_tests() (
   git init -q
   git remote add origin git@github.com:owner/config-fixture.git
   ln "$ROOT/config/config-keys.tsv" config/config-keys.tsv
+  key_count=$(awk 'END {print NR-1}' config/config-keys.tsv)
   project="$(pwd -P)/.agentic-flow/config"
   operator="$XDG_CONFIG_HOME/agentic-flow/config/owner/config-fixture.conf"
 
@@ -2572,7 +2573,7 @@ config_contract_tests() (
   config_expect 2 init
   cmp -s "$project" "$fixture/template" || fail 'config init overwrote the project file'
   env -i PATH="$PATH" "$cli" config list --json > "$fixture/out"
-  jq -e 'length==9 and all(.[];.source=="default")' "$fixture/out" >/dev/null ||
+  jq -e --argjson count "$key_count" 'length==$count and all(.[];.source=="default")' "$fixture/out" >/dev/null ||
     fail 'config did not load defaults without HOME'
 
   # A linked observer keeps the old bytes after the new file is published.
@@ -2629,7 +2630,8 @@ config_contract_tests() (
   for key in packet.word_limit review.max_bounces; do
     [ "$(grep -Ec "^(#)?$key=" "$project")" -eq 1 ] || fail 'config init --missing duplicated a listed key'
   done
-  [ "$(grep -Ec '^#?[a-z][a-z_.-]*=' "$project")" -eq 9 ] || fail 'config init --missing omitted keys'
+  [ "$(grep -Ec '^#?[a-z][a-z_.-]*=' "$project")" -eq "$key_count" ] ||
+    fail 'config init --missing omitted keys'
 
   git add .agentic-flow/config
   git -c user.name=Fixture -c user.email=fixture@example.invalid -c commit.gpgsign=false commit -qm 'Config fixture'

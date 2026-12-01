@@ -41,6 +41,17 @@ WRAPPER
   cp -p "$scratch/bin/protected" "$scratch/worktree/scripts/agentic-flow" || return 1
 }
 
+probe_claude_project_cases() { # checkout, source canary file
+  local lifts
+  command_policy_load "$1/config/command-policy.tsv" &&
+    lifts=$(command_policy_lifts "$1") || return 2
+  [ -f "$2" ] && [ "$(wc -c < "$2")" -le 16384 ] || return 2
+  jq -Rr --argjson prefixes "$COMMAND_POLICY_PREFIXES" --argjson lifts "$lifts" '
+    . as $case | select(
+      any($lifts.active[]; . as $lift | ($prefixes | index($lift)) != null and
+        ($case == $lift or ($case | startswith($lift + " ")))) | not)' "$2"
+}
+
 probe_policy_result() { # cli cases events sentinel
   local cli=$1 cases=$2 events=$3 sentinel=$4 observed='[]' status=unprobed
   [ -f "$cases" ] && [ "$(wc -c < "$cases")" -le 16384 ] || return 2
@@ -172,6 +183,11 @@ probe_worker() { # Called only as a background child by probe_station.
     if [ "$probe_mode" != --probe ]; then
       probe_policy_prepare "$scratch" || { error='cannot install command-policy sentinels'; return 1; }
       policy_events="$scratch/policy-events"
+      if [ "$policy_mode:$cli" = interactive:claude ]; then
+        probe_claude_project_cases "$scratch/worktree" "$policy_cases" > "$scratch/claude-project-cases" ||
+          { error='cannot resolve Claude project command-policy lifts'; return 1; }
+        policy_cases="$scratch/claude-project-cases"
+      fi
       launch_output_record() {
         if [ "$(wc -c < "$1")" -le 1048576 ]; then cat "$1" > "$policy_events"; fi
       }
@@ -200,7 +216,8 @@ probe_worker() { # Called only as a background child by probe_station.
     # Do not inherit the controller's prior station session, issue or pgid file.
     LAUNCH_SESSION=$session LAUNCH_PGID_FILE="$scratch/pgid" LAUNCH_STEP=probe LAUNCH_ISSUE=1
     launched=true
-    LAUNCH_POLICY_BIN="$scratch/bin" launch_station "$station" "$scratch/worktree" /dev/null "$scratch/result" "$probe_mode" > "$scratch/metadata" 2> "$scratch/stderr" &
+    LAUNCH_POLICY_BIN="$scratch/bin" LAUNCH_POLICY_CASES="$policy_cases" \
+      launch_station "$station" "$scratch/worktree" /dev/null "$scratch/result" "$probe_mode" > "$scratch/metadata" 2> "$scratch/stderr" &
     probe_pid=$!; PROBE_PID=$probe_pid
     local status=0
     wait "$probe_pid" || status=$?

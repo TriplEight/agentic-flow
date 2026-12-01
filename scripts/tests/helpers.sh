@@ -407,6 +407,24 @@ fresh_export() { # <source checkout> <destination>
   "$1/scripts/export.sh" "$2" >/dev/null
 }
 
+customize_pre_shipping_policy() ( # checkout; reproduce an adopter policy with stale profiles
+  # shellcheck source=scripts/lib/command-policy.sh
+  . "$ROOT/scripts/lib/command-policy.sh"
+  cd "$1"
+  printf 'fixture protected\tdeny\tadopter command policy\n' >> config/command-policy.tsv
+  command_policy_load config/command-policy.tsv
+  COMMAND_POLICY_PREFIXES=$(jq -c 'map(select(endswith(" approver-ship") | not))' <<< "$COMMAND_POLICY_PREFIXES")
+  jq --argjson rules "$(command_policy_claude)" '
+    .permissions.deny |= (map(select(contains(" approver-ship") | not)) + $rules | unique)' \
+    config/stations/claude.settings.json > .policy-fixture
+  mv .policy-fixture config/stations/claude.settings.json
+  jq --argjson rules "$(command_policy_opencode)" '
+    .permissions |= (map(select(.resource | contains(" approver-ship") | not)) + $rules | unique)' \
+    config/stations/opencode.json > .policy-fixture
+  mv .policy-fixture config/stations/opencode.json
+  command_policy_codex > config/stations/command-policy.rules
+)
+
 # Source-only holdout: the export group reuses its last pristine export. Other
 # groups build a private twin. The upgrade source shares the suite's immutable
 # snapshot and owns its Git metadata. Resets use Git.

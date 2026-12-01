@@ -1233,3 +1233,54 @@ fail	'escalating bounce changed its markers or station summary'
 fail	'escalating bounce changed the packet findings'
 fail	'generated ask changed the diagnostic header'
 fail	'diagnostic section order changed'
+assert_file	"$file.agentic-new"
+assert_no_file	.selected-policy
+attest_case	NEEDS-REVIEW '(PR listing|same-repo)' close-out
+attest_case	NEEDS-REVIEW 'last approved head as its only parent' close-out
+attest_case	READY "attested head $head" close-out
+attest_case	READY "attested head $head" pre-merge
+attest_case	READY 'review by reviewer.*final-review' close-out
+attest_case	UNVERIFIED 'run git fetch origin ffffffffffffffffffffffffffffffffffffffff' close-out
+fail	"$key changed $file"
+fail	"$key default is not human"
+fail	"$key did not lift just approver-ship in the Claude project"
+fail	"attestation expected $expected $reason: $(cat "$fixture/out")"
+fail	"attestation reported $expected with exit $rc"
+fail	"canary omitted $prefix"
+fail	"command policy did not reject: $invalid"
+fail	"could not set $key"
+fail	"could not unset $key"
+fail	"explicit PR attestation changed: $(cat "$fixture/out")"
+fail	"launched $cli station did not load both shipping and custom denies"
+fail	"render failed to include both shipping and custom denies in $file"
+fail	"rendered $cli station did not launch"
+fail	"shipping with attested evidence failed: $(cat "$stored/out")"
+fail	"stale $cli station did not refuse with a policy diagnostic"
+fail	"unsetting $key did not restore the default rules"
+fail	"upgrade omitted the safe default for $key"
+fail	'Claude project default shipping denies are incomplete'
+fail	'attested shipping did not close the tracker and check pre-merge on the first pass'
+fail	'attested shipping waited for a reviewer'
+fail	'automatic attestation did not make exactly one bounded PR listing'
+fail	'built-in approver-ship forms are incomplete'
+fail	'command policy did not diagnose an orphaned lift'
+fail	'could not load shipping policy'
+fail	'cannot enter the stale station policy fixture'
+fail	'could not render stale station files'
+fail	'could not render the preserved policy with shipping denies'
+fail	'could not resolve project canaries'
+fail	'customized shipping policy upgrade failed'
+fail	'default shipping policy differs from the shipped rules'
+fail	'explicit PR URL did not attest via its existing path'
+fail	'explicit PR URL triggered PR discovery'
+fail	'interactive Claude canaries did not respect just the approver-ship lift'
+fail	'invalid history reached the attestation CI check'
+fail	'invalid lift changed the Claude project'
+fail	'main close-out attestation regressions failed'
+fail	'render acknowledged the pending shipping upgrade'
+fail	'review fallback omitted the attestation failure'
+fail	'stacked close-out attestation regressions failed'
+fail	'station render changed the pending upgrade'
+fail	'unresolved PR listing reached attestation'
+fail	'upgrade did not install shipping lifts'
+fail	'upgrade overwrote the custom policy or stale station profiles'

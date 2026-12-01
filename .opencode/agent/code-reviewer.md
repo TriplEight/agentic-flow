@@ -205,6 +205,18 @@ permission:
     "git-opencode commit --no-verify *": deny
     "git-opencode commit * -n": deny
     "git-opencode commit * --no-verify": deny
+    "scripts/agentic-flow approver-ship": deny
+    "scripts/agentic-flow approver-ship *": deny
+    "./scripts/agentic-flow approver-ship": deny
+    "./scripts/agentic-flow approver-ship *": deny
+    "agentic-flow approver-ship": deny
+    "agentic-flow approver-ship *": deny
+    "rtk proxy scripts/agentic-flow approver-ship": deny
+    "rtk proxy scripts/agentic-flow approver-ship *": deny
+    "rtk proxy ./scripts/agentic-flow approver-ship": deny
+    "rtk proxy ./scripts/agentic-flow approver-ship *": deny
+    "rtk proxy agentic-flow approver-ship": deny
+    "rtk proxy agentic-flow approver-ship *": deny
     # END AGENTIC-FLOW COMMAND POLICY
 ---
 

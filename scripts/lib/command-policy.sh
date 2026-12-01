@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Parse the shipped policy once before rendering or validating any adapter.
+COMMAND_POLICY_LIB=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+
 command_policy_load() {
   local file=$1 data
   data=$(LC_ALL=C awk -F '\t' '
@@ -9,14 +11,28 @@ command_policy_load() {
         $1 !~ /^[[:alnum:]_.~\/:*=-]+( [[:alnum:]_.~\/:*=-]+)*$/ ||
         $1 !~ /^[[:alnum:]_.\/-]/ || $3 !~ /^[[:print:]]+$/ || seen[$1]++ { invalid() }
     {print $1}
-    END {if (!failed && NR<2) invalid()}
+    END {
+      if (failed) exit 2
+      if (NR<2) invalid()
+      # These denies must survive upgrades that preserve an adopter policy table.
+      split("scripts/agentic-flow ./scripts/agentic-flow agentic-flow", forms, " ")
+      for (wrapper=0; wrapper<2; wrapper++)
+        for (i=1; i<=3; i++) {
+          prefix=(wrapper ? "rtk proxy " : "") forms[i] " approver-ship"
+          if (!seen[prefix]) print prefix
+        }
+    }
   ' "$file") || return 2
   COMMAND_POLICY_PREFIXES=$(printf '%s\n' "$data" | jq -Rsc 'split("\n")[:-1]') || return 2
 }
 
+command_policy_lifts() { # project root
+  perl "$COMMAND_POLICY_LIB/config-data.pl" "$1" '' local policy-lifts
+}
+
 command_policy_claude() {
-  jq -cn --argjson p "$COMMAND_POLICY_PREFIXES" '
-    $p | map(if contains("*") then "Bash(" + . + ")" else "Bash(" + . + ":*)" end)'
+  jq -cn --argjson p "$COMMAND_POLICY_PREFIXES" --argjson lifted "${1:-[]}" '
+    $p - $lifted | map(if contains("*") then "Bash(" + . + ")" else "Bash(" + . + ":*)" end)'
 }
 
 command_policy_opencode() {

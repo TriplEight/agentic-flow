@@ -90,11 +90,12 @@ setup_effective_stations() {
   done
 }
 
-setup_choose_plan_defaults() {
+setup_choose_config() { # tier and key glob
   local key tier type _default summary current answer attempt
   # config_load has validated the registry and resolved the effective values.
   while IFS=$'\t' read -r key tier type _default summary <&3 || [ -n "$key" ]; do
-    [ "$tier" = plan ] || continue
+    # shellcheck disable=SC2053 # The caller supplies a key glob.
+    [[ "$tier" = "$1" && "$key" = $2 ]] || continue
     current=$(config_get "$key") || return 2
     case "$type" in int:*|decimal:*) type=${type#*:} ;; esac
     for ((attempt=0; attempt<5; attempt++)); do
@@ -105,6 +106,12 @@ setup_choose_plan_defaults() {
     done
     [ "$attempt" -lt 5 ] || return 1
   done 3< config/config-keys.tsv
+}
+
+setup_choose_shipping_permissions() {
+  printf '\nShipping permissions\n' >&2
+  printf 'Approver shipping uses the values on the default branch.\n' >&2
+  setup_choose_config project 'ship.*'
 }
 
 setup_probe_stations() {
@@ -147,7 +154,7 @@ setup_cmd() ( # resolved CLI path
   }
   roles_load "$root" && config_load "$root" || return 2
   if setup_choose_scope && setup_choose_stations && setup_effective_stations &&
-    setup_choose_plan_defaults; then
+    setup_choose_config plan '*' && setup_choose_shipping_permissions; then
     setup_probe_stations || status=1
   elif [ "$?" -eq 2 ]; then
     status=2

@@ -2177,13 +2177,84 @@ if should_run_scenario launch settings; then
 POLICY_FIX="$TMP/command-policy"
 mkdir -p "$POLICY_FIX/config/stations" "$POLICY_FIX/.claude" "$POLICY_FIX/.opencode/agent"
 [ -x "$ROOT/scripts/render-command-policy.sh" ] || fail 'command policy renderer is missing'
-for policy_file in config/command-policy.tsv config/stations/command-policy.rules \
+for policy_file in config/{config-keys,command-policy,command-policy-lifts}.tsv config/stations/command-policy.rules \
                    config/stations/claude.settings.json config/stations/opencode.json \
                    .claude/settings.json .opencode/agent/code-reviewer.md; do
   cat "$ROOT/$policy_file" > "$POLICY_FIX/$policy_file"
 done
 AGENTIC_PROJECT_ROOT="$POLICY_FIX" "$ROOT/scripts/render-command-policy.sh" --check \
   || fail 'shipped command policy does not check cleanly'
+(
+  . "$ROOT/scripts/lib/launch.sh"
+  project="$POLICY_FIX/stale"
+  mkdir -p "$project"/{.agentic-flow,.claude,.opencode/agent,config/stations,scripts/lib,bin,home/.codex}
+  cd "$project" || fail 'cannot enter the stale station policy fixture'
+  git init -q
+  for file in config/{config-keys,command-policy,command-policy-lifts}.tsv \
+      config/stations/{command-policy.rules,claude.settings.json,codex.config.toml,opencode.json,result.schema.json} \
+      .claude/settings.json .opencode/agent/code-reviewer.md scripts/lib/{station-output.jq,station-config.pl}; do
+    cat "$ROOT/$file" > "$file"
+  done
+  customize_pre_shipping_policy "$project"
+  # A local project lift cannot hide missing denies in any station profile.
+  printf 'ship.merge=approver\n' > .agentic-flow/config
+  printf 'pending\n' > .agentic-flow-candidate-version
+  export HOME="$project/home" PATH="$project/bin:$PATH"
+  cat config/stations/codex.config.toml > "$HOME/.codex/agentic-station.config.toml"
+  printf '{}\n' > "$HOME/.codex/auth.json"
+  cat > bin/station <<'SH'
+#!/usr/bin/env bash
+set -eu
+case "${0##*/}" in
+  claude)
+    while [ "$1" != --settings ]; do shift; done
+    cat "$2" > .selected-policy ;;
+  codex)
+    if [ "$1" = app-server ]; then
+      while IFS= read -r request; do
+        case "$request" in
+          *config/read*)
+            printf '%s\n' '{"id":2,"result":{"config":{"approval_policy":"never","sandbox_mode":"workspace-write","web_search":"disabled","features":{"apps":false},"sandbox_workspace_write":{"network_access":false}}}}'
+            exit 0 ;;
+        esac
+      done
+      exit 1
+    fi
+    cat "$CODEX_HOME/rules/agentic-flow.rules" > .selected-policy ;;
+  opencode) printf '%s\n' "$OPENCODE_CONFIG_CONTENT" > .selected-policy ;;
+esac
+printf '{}\n'
+SH
+  chmod +x bin/station
+  for cli in claude codex opencode; do ln -s station "bin/$cli"; done
+
+  select_station() {
+    CT_ASSIGNMENTS=$(jq -cn --arg cli "$1" --arg profile "$(roles_default_profile "$1")" '
+      [{station:"executor",cli:$cli,model:"-",effort:"-",max_turns:"-",budget_usd:"-",
+        timeout_s:"10",profile:$profile}]')
+  }
+  for cli in claude codex opencode; do
+    select_station "$cli"
+    status=0
+    launch_station executor "$project" /dev/null "$project/result" --probe > metadata 2> error || status=$?
+    if [ "$status" -ne 6 ] || ! grep -Fq 'station command policy missing or drifted' error; then
+      fail "stale $cli station did not refuse with a policy diagnostic"
+    fi
+    assert_no_file .selected-policy
+  done
+  AGENTIC_PROJECT_ROOT="$project" "$ROOT/scripts/render-command-policy.sh" || fail 'could not render stale station files'
+  for cli in claude codex opencode; do
+    select_station "$cli"
+    launch_station executor "$project" /dev/null "$project/result" --probe > metadata 2> error ||
+      { cat error >&2; fail "rendered $cli station did not launch"; }
+    if ! grep -Fq 'approver-ship' .selected-policy ||
+       ! grep -Eq 'fixture( |"[[:space:]]*,[[:space:]]*")protected' .selected-policy; then
+      fail "launched $cli station did not load both shipping and custom denies"
+    fi
+    rm .selected-policy
+  done
+  grep -Fxq pending .agentic-flow-candidate-version || fail 'station render changed the pending upgrade'
+)
 (
   . "$ROOT/scripts/lib/launch.sh"
   LAUNCH_ROOT="$POLICY_FIX" LAUNCH_CLI=claude LAUNCH_PROFILE="$POLICY_FIX/config/stations/claude.settings.json"

@@ -2,7 +2,8 @@
 # Change one with: agentic-flow config set <key> <value>   then review and commit.
 # Tiers: plan = frozen into each plan at approval · project = this file only ·
 #        operator = may be overridden per machine (~/.config, AGENTIC_FLOW_*).
-# Not configurable: merge, ship and hold-clear stay human-only; see C-1's floor table.
+# Approver shipping takes its settings from the default branch. The human runs ship,
+# clears holds, and merges pull requests targeting the default branch.
 
 # review.max_bounces — bounces before a step escalates to a human
 # tier: plan · range: 1-5 · default: 2
@@ -19,6 +20,14 @@
 # packet.word_limit — maximum words in a station packet
 # tier: project · range: 1500-6000 · default: 3000
 #packet.word_limit=3000
+
+# ship.push — who pushes the plan branch
+# tier: project · range: human|approver · default: human
+#ship.push=human
+
+# ship.merge — who merges PRs into non-default bases
+# tier: project · range: human|approver · default: human
+#ship.merge=human
 
 # budget.fixtures.mode — response to exceeding the fixture copy budget
 # tier: project · range: stop|warn · default: stop

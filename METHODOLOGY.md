@@ -487,9 +487,13 @@ Fixes #73
 ### Shipped guardrails
 
 - **Native command policy.** `config/command-policy.tsv` generates deny rules for Claude
-  Code, Codex, and OpenCode. These reserve push and merge for the human, enforce named
-  staging, and route workflow writes through the lifecycle commands. The controller loads
-  the station rules. Codex also uses `scripts/hooks/guard-attached-git-dir.sh` for the
+  Code, Codex, and OpenCode. These reserve direct push and merge for the human, enforce
+  named staging, and route workflow writes through the lifecycle commands. The loader
+  adds built-in `approver-ship` denies. `config/command-policy-lifts.tsv` can lift those
+  denies in Claude's project settings when either `ship.push` or `ship.merge` is set to
+  `approver` in the checkout. The default branch controls approver shipping authority.
+  The controller loads the full station policy, and `ship` cannot be lifted.
+  Codex also uses `scripts/hooks/guard-attached-git-dir.sh` for the
   attached Git-directory option. Install the Codex rules for interactive sessions.
   [Adoption and verification](ADOPTION.md#verify)
 - **Git pre-commit secret scan.** Set `core.hooksPath` to `scripts/git-hooks`, or chain

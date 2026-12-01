@@ -41,5 +41,6 @@ config_cmd() { # root command arguments; adoption supplies the target before a s
   shift
   case "${1:-list}" in list|--json|get|explain|set|unset) operator=$(config_operator_path "$root") ;; esac
   if [ "${CI:-}" = true ]; then mode=ci; fi
-  perl "$CONFIG_LIB/config-data.pl" "$root" "$operator" "$mode" "$@"
+  AGENTIC_CONFIG_POLICY_RENDERER="$CONFIG_LIB/../render-command-policy.sh" \
+    perl "$CONFIG_LIB/config-data.pl" "$root" "$operator" "$mode" "$@"
 }
