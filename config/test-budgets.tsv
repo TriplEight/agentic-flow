@@ -10,6 +10,8 @@
 # 138 exported fixture copies.
 # On 2026-12-01 the shipping fixtures for approver-ship measured 148 exported copies,
 # so the exported limit rises to 148 (owner decision, option 1: raise the limit).
+# The same plan's full source run then measured 226 copies, so the full limit rises to 226
+# (owner decision, 2026-12-01).
 fixtures.fast	33
-fixtures.full	216
+fixtures.full	226
 fixtures.exported	148
