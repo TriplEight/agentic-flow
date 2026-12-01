@@ -586,7 +586,7 @@ rerun. Reruns are safe at every phase. A default-branch PR is never merged by
 
 ## Status / Implementation status
 - **Evidence schema:** v2
-- **Tracking issue:** pending
+- **Tracking issue:** url=https://github.com/wabkebab/agentic-flow/issues/245
 - **Approval:** status=approved; by=wabkebab; at=2026-12-01; rev=8ec070df1ee1f3077cf64c3893c2f7ef1b200725
 - **Implementation head:** source=pr-head
 - **Implementation PR:** pending
