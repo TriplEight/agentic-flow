@@ -840,7 +840,7 @@ CLOSER
   check_ship_retry 1 0
 
   # A failing make test stops ship before ship-gate, CI and the push, and leaves no gate record.
-  test_result=fail rc=0
+  rc=0; test_result=fail
   retry_ship --force-gate || rc=$?
   [ "$rc" = 1 ] && [ ! -s "$stored/actions" ] && [ "$(grep -c '^test$' "$stored/tests")" = 1 ] &&
     [ ! -e "$record" ] && [ ! -s "$stored/ci" ] || fail 'failed make test did not stop ship before the gate and push'

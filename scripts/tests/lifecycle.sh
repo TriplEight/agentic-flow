@@ -42,7 +42,9 @@ ship_gate_tests() (
     SHIP_DOC=docs/done/plan.md
     [ "$phase" != initial ] || SHIP_PR=null
     cat > Makefile <<'MAKE'
-.PHONY: ship-gate
+.PHONY: test ship-gate
+test:
+	@:
 ship-gate:
 	@echo 'gate' >> "$$SHIP_GATE_ACTIONS"
 	@echo 'self-test failed: group: hooks' >&2
@@ -68,7 +70,9 @@ MAKE
     # On success the gate precedes every push, and final close-out is already committed.
     [ "$phase" != initial ] || SHIP_PR=null
     cat > Makefile <<'MAKE'
-.PHONY: ship-gate
+.PHONY: test ship-gate
+test:
+	@:
 ship-gate:
 	@echo "gate" >> "$$SHIP_GATE_ACTIONS"
 MAKE
