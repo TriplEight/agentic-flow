@@ -12,6 +12,7 @@ usage:
   agentic-flow close-out prep <doc> [--pr <url>] [--dry-run]
   agentic-flow close-out finish <doc>
   agentic-flow ship <doc> [--wait-review] [--force-gate]
+  agentic-flow approver-ship <doc> [--check-guard]
   agentic-flow final-approve <doc> [--body-file <path>]
   agentic-flow packet <issue> --station executor|reviewer [--json]
   agentic-flow verify-step <sha> [--doc <doc> --step <id>] [--red-base <sha>] [--force] [--json]
@@ -629,7 +630,7 @@ subcommand="${1:-}"
       # shellcheck disable=SC1091 # Installed alongside the CLI.
       . "$(dirname "$0")/lib/handoff.sh"
       handoff_cmd "$@" ;;
-    ship|final-approve)
+    ship|approver-ship|final-approve)
       shift
       # shellcheck disable=SC1091
       . "$(dirname "$0")/lib/ship.sh"

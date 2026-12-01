@@ -937,6 +937,280 @@ c6_visibility_tests() (
 )
 c6_visibility_tests || fail 'shipping visibility regressions failed'
 
+approver_ship_tests() (
+  . "$ROOT/scripts/lib/ship.sh"
+  local fixture="$TMP/approver-ship" doc=docs/done/plan.md defect phase rc head
+  local default rules ruleset no_actions late_refusal
+  mkdir -p "$fixture/bin" "$fixture/real-bin" "$fixture/project/docs/done" "$fixture/project/config" "$fixture/project/scripts"
+  cd "$fixture/project" || return 1
+  git init -qb feature
+  git config user.name Fixture
+  git config user.email fixture@example.invalid
+  git config commit.gpgsign false
+  git remote add origin git@github.com:owner/repo.git
+  git config url.https://elsewhere.invalid/.insteadOf https://github.com/
+  git config credential.helper fixture-ambient
+  git config http.extraHeader 'X-Ambient: test'
+  printf '%s\n' version=1 workflow=.github/workflows/ci.yml identity-mode=distinct-account \
+    executor=exec reviewer=review 'approver=plan-app[bot]' owner=owner > .agentic-flow-review-policy
+  ln "$ROOT/config/workflow.tsv" "$ROOT/config/config-keys.tsv" config/
+  mkdir -p .agentic-flow
+  printf '%s\n' ship.push=approver ship.merge=approver > .agentic-flow/config
+  cat > "$doc" <<'PLAN'
+# Feature — Approver ship
+# Part B — Implementation brief
+```agentic-flow-plan
+id: approver-fixture
+profile: standard
+branch: feature
+steps: alpha
+```
+## Alpha — Ship
+**DoD:** ship finishes
+**Verify:** make check
+**Risks:** stale head
+**Red-first:** none
+## Status / Implementation status
+- **Approval:** status=approved; by=owner; at=2026-01-01; rev=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+- **Tracking issue:** url=https://github.com/owner/repo/issues/1
+PLAN
+  export XDG_CONFIG_HOME="$fixture/operator" APPROVER_TEST_STATE="$fixture"
+  export GH_TOKEN=fixture-ambient GITHUB_TOKEN=fixture-ambient GH_HOST=elsewhere.invalid
+  local identity="$XDG_CONFIG_HOME/agentic-flow/identities/owner/repo.tsv"
+  mkdir -p "$(dirname "$identity")"
+  cat > scripts/lifecycle-status.sh <<'LIFECYCLE'
+#!/usr/bin/env bash
+set -eu
+case "$GH_TOKEN" in fixture-read-*) ;; *) exit 99 ;; esac
+[ "$AGENTIC_REQUIRE_IDENTITY" = approver ] && [ "$GH_HOST" = github.com ] || exit 99
+printf 'lifecycle %s %s\n' "$4" "${GH_TOKEN#fixture-}" >> "$APPROVER_TEST_STATE/calls"
+if [ -f "$APPROVER_TEST_STATE/remove-identity" ]; then
+  rm -f "$XDG_CONFIG_HOME/agentic-flow/identities/owner/repo.tsv"
+fi
+printf 'READY fixture\n'
+LIFECYCLE
+  chmod +x scripts/lifecycle-status.sh
+  git add -- "$doc" config/workflow.tsv config/config-keys.tsv .agentic-flow-review-policy .agentic-flow/config scripts/lifecycle-status.sh
+  git commit -qm fixture
+  head=$(git rev-parse HEAD)
+  printf '%s\n' "$head" > "$fixture/head"
+  ln -s "$(type -P git)" "$fixture/real-bin/git"
+  cat > "$fixture/bin/git" <<'GIT'
+#!/usr/bin/env bash
+set -euo pipefail
+bin=${BASH_SOURCE[0]%/*}
+state=$bin/..
+real=$state/real-bin/git
+if [ "${8:-}" != push ]; then exec "$real" "$@"; fi
+[ "$#" = 11 ] && [ "$2 $3" = '-c credential.helper=' ] &&
+  [ "${10}" = https://github.com/owner/repo.git ] &&
+  [ "${11}" = "$(cat "$state/head"):refs/heads/feature" ] &&
+  [ "$GIT_TERMINAL_PROMPT" = 0 ] && [ "$HOME" = "${GIT_ASKPASS%/*}" ] &&
+  [ -z "${GH_TOKEN:-}" ] && [ -z "${GITHUB_TOKEN:-}" ]
+cfg=$("$real" "${@:1:7}" config --list)
+case "$cfg" in *ambient*|*elsewhere*) exit 92 ;; esac
+if "$GIT_ASKPASS" "Password for 'https://x-access-token@elsewhere.invalid': "; then exit 93; fi
+credentials=$(printf 'protocol=https\nhost=github.com\n\n' | "$real" "${@:1:7}" credential fill)
+value=$(printf '%s\n' "$credentials" | sed -n 's/^password=//p')
+case "$value" in fixture-write-*) ;; *) exit 94 ;; esac
+case "$* $cfg" in *"$value"*) exit 95 ;; esac
+if grep -RFq -- "$value" "${GIT_ASKPASS%/*}"; then exit 96; fi
+printf 'push %s\n' "${value#fixture-}" >> "$state/calls"
+printf 'push\n' >> "$state/mutations"
+cp "$state/head" "$state/remote"
+GIT
+  chmod +x "$fixture/bin/git"
+  export PATH="$fixture/bin:$PATH"
+  identity_token() {
+    local kind counter
+    identity_load "$1" "$2" || return $?
+    case "${3:-}" in --ship-read) kind='read' ;; --contents-write) kind='write' ;; '') kind=meta ;; *) return 99 ;; esac
+    counter=$(grep -c "^mint $kind-" "$fixture/calls") || true
+    counter=$((counter+1))
+    printf 'mint %s-%s\n' "$kind" "$counter" >> "$fixture/calls"
+    printf 'fixture-%s-%s\n' "$kind" "$counter"
+  }
+  approver_fixture_pr() {
+    jq -nc --arg head "$head" --arg body "${1-Body}" \
+      '[{number:3,url:"https://github.com/owner/repo/pull/3",headRefOid:$head,baseRefName:"main",isCrossRepository:false,title:"Approver ship",body:$body}]' > "$fixture/pr"
+  }
+  review_bounded() {
+    [ "$1" = gh ] || return 99; shift
+    if [ "$1 $2" = 'api user' ]; then printf 'ambient\n' >> "$fixture/calls"; return 91; fi
+    local token=${GH_TOKEN#fixture-}
+    [ "$GH_HOST" = github.com ] && [ "$AGENTIC_REQUIRE_IDENTITY" = approver ] || return 93
+    case "$1 $2" in
+      'api repos/owner/repo')
+        [[ "$token" = read-* || "$token" = write-* ]] || return 92
+        jq -nc --arg branch "$default" '{default_branch:$branch}' ;;
+      "api repos/owner/repo/contents/.agentic-flow/config?ref=refs%2Fheads%2F$default")
+        [[ "$token" = read-* ]] || return 92
+        printf 'authority %s\n' "$token" >> "$fixture/calls"
+        [ -f "$fixture/authority" ] || return 1
+        jq -nc --rawfile config "$fixture/authority" '{type:"file",encoding:"base64",size:($config|utf8bytelength),content:($config|@base64)}' ;;
+      'api repos/owner/repo/rules/branches/main')
+        [[ "$token" = write-* ]] || return 92
+        printf 'rules %s\n' "$token" >> "$fixture/calls"
+        if [ "$late_refusal" = true ] && [ "$token" != write-1 ]; then printf '[]\n'; else printf '%s\n' "$rules"; fi ;;
+      'api repos/owner/repo/rulesets/7')
+        [[ "$token" = write-* ]] || return 92
+        printf 'ruleset %s\n' "$token" >> "$fixture/calls"
+        printf '%s\n' "$ruleset" ;;
+      'api --hostname')
+        [[ "$token" = read-* ]] && [ "$3 $4" = 'github.com repos/owner/repo/git/ref/heads/feature' ] || return 92
+        [ -f "$fixture/remote" ] || return 1
+        jq -nc --arg sha "$(cat "$fixture/remote")" '{object:{sha:$sha}}' ;;
+      'pr list'|'issue view')
+        [[ "$token" = read-* ]] || return 92
+        printf '%s %s\n' "$2" "$token" >> "$fixture/calls"
+        if [ "$1" = issue ]; then printf '{}\n'; else cat "$fixture/pr"; fi ;;
+      'pr create'|'pr edit'|'issue close')
+        [[ "$token" = meta-* ]] || return 92
+        printf '%s %s\n' "$2" "$token" >> "$fixture/calls"
+        printf '%s\n' "$2" >> "$fixture/mutations"
+        if [ "$1" = pr ]; then approver_fixture_pr; fi ;;
+      'api repos/owner/repo/actions/workflows/ci.yml/runs?'*)
+        if [[ "$token" != read-* ]] || [ "$no_actions" = true ]; then
+          printf 'gh: Not Found (HTTP 404)\n' >&2
+          return 1
+        fi
+        printf 'runs %s\n' "$token" >> "$fixture/calls"
+        jq -nc --arg head "$head" '{workflow_runs:[{id:7,created_at:"2026-01-01T00:00:00Z",head_sha:$head,path:".github/workflows/ci.yml"}]}' ;;
+      'api repos/owner/repo/actions/runs/7')
+        [[ "$token" = read-* ]] || return 92
+        jq -nc --arg head "$head" '{id:7,repository:{full_name:"owner/repo"},head_sha:$head,path:".github/workflows/ci.yml",status:"completed",conclusion:"success",run_attempt:1}' ;;
+      *) return 99 ;;
+    esac
+  }
+  handoff_cmd() (
+    [ "$* $AGENTIC_REQUIRE_IDENTITY" = '1 close --as approver approver' ] || return 99
+    HANDOFF_TOKEN=''
+    handoff_gh issue view 1 >/dev/null || return $?
+    handoff_identity approver || return $?
+    handoff_gh issue close 1
+  )
+  ship_gate() { [ -z "${AGENTIC_REQUIRE_IDENTITY:-}" ]; }
+  ship_pr_body() { printf 'Body\n' > "$HANDOFF_TMP/pr-body"; }
+  reset_approver_ship() {
+    default=main no_actions=false late_refusal=false
+    printf 'approver\tplan-app[bot]\t123\t456\ttest key\n' > "$identity"
+    printf '%s\n' "ship.push=${1:-human}" "ship.merge=${2:-human}" > "$fixture/authority"
+    rules='[{"type":"update","ruleset_id":7,"ruleset_source_type":"Repository","ruleset_source":"owner/repo"}]'
+    ruleset='{"id":7,"enforcement":"active","current_user_can_bypass":"never"}'
+    : > "$fixture/calls"; : > "$fixture/mutations"
+    printf '[]\n' > "$fixture/pr"
+    rm -f "$fixture/remote" "$fixture/remove-identity"
+  }
+  run_approver_ship() {
+    rc=0
+    ship_cmd approver-ship "$doc" "$@" > "$fixture/out" 2>&1 || rc=$?
+  }
+  reset_approver_ship
+  approver_fixture_pr
+  run_approver_ship
+  [ "$rc" = 3 ] && [ ! -s "$fixture/mutations" ] && grep -Fq 'the human runs' "$fixture/out" ||
+    fail "checkout permissions overrode server push authority: $(cat "$fixture/out")"
+  cp "$fixture/head" "$fixture/remote"
+  printf '[]\n' > "$fixture/pr"
+  run_approver_ship
+  [ "$rc" = 3 ] && [ ! -s "$fixture/mutations" ] || fail 'human push authority allowed creating a PR'
+  for defect in absent invalid duplicate; do
+    reset_approver_ship approver
+    case "$defect" in
+      absent) rm "$fixture/authority" ;;
+      invalid) printf 'ship.merge=unknown\n' >> "$fixture/authority" ;;
+      duplicate) printf 'ship.push=human\n' >> "$fixture/authority" ;;
+    esac
+    run_approver_ship
+    [ "$rc" = 5 ] && [ ! -s "$fixture/mutations" ] && grep -Fq 'authority is unknown' "$fixture/out" ||
+      fail "unreadable or invalid server authority did not fail closed ($defect)"
+  done
+  reset_approver_ship human approver
+  cp "$fixture/head" "$fixture/remote"; approver_fixture_pr
+  run_approver_ship
+  [ "$rc" = 0 ] && [ "$(cat "$fixture/mutations")" = close ] &&
+    grep -Fxq 'ruleset write-1' "$fixture/calls" && grep -Fxq 'close meta-1' "$fixture/calls" ||
+    fail "human push with approver merge did not reach close-out: $(cat "$fixture/out")"
+
+  for phase in push merge; do
+    for defect in no-identity excluded missing-id evaluate always pull_requests_only exempt missing; do
+      if [ "$phase" = push ]; then reset_approver_ship approver human; else reset_approver_ship human approver; fi
+      case "$defect" in
+        no-identity) rm "$identity" ;;
+        excluded) rules='[]' ;;
+        missing-id) rules='[{"type":"update"}]' ;;
+        evaluate) ruleset='{"id":7,"enforcement":"evaluate","current_user_can_bypass":"never"}' ;;
+        missing) ruleset='{"id":7,"enforcement":"active"}' ;;
+        *) ruleset=$(jq -nc --arg bypass "$defect" '{id:7,enforcement:"active",current_user_can_bypass:$bypass}') ;;
+      esac
+      run_approver_ship
+      if [ "$defect" = no-identity ]; then
+        [ "$rc" = 5 ] || fail "missing identity returned $rc"
+      else
+        [ "$rc" = 3 ] && grep -Fq 'guard refused' "$fixture/out" ||
+          fail "$phase guard accepted $defect: $(cat "$fixture/out")"
+      fi
+      [ ! -s "$fixture/mutations" ] && ! grep -Fxq ambient "$fixture/calls" ||
+        fail "$phase guard reached a write or ambient authentication after $defect"
+    done
+  done
+  reset_approver_ship approver
+  default=feature
+  run_approver_ship
+  [ "$rc" = 3 ] && [ ! -s "$fixture/mutations" ] && grep -Fq 'refused on the default branch' "$fixture/out" ||
+    fail 'approver allowed a push to the default branch'
+  reset_approver_ship approver
+  late_refusal=true
+  run_approver_ship
+  [ "$rc" = 3 ] && [ ! -s "$fixture/mutations" ] && grep -Fxq 'rules write-2' "$fixture/calls" ||
+    fail 'approver pushed after its immediate guard failed'
+
+  reset_approver_ship approver
+  run_approver_ship
+  [ "$rc" = 0 ] && [ "$(paste -sd '|' "$fixture/mutations")" = 'push|create|close' ] ||
+    fail "approver push and close-out failed: $(cat "$fixture/out")"
+  [ "$(awk '/^authority |^mint write-|^rules |^ruleset |^push /' "$fixture/calls" | paste -sd '|' -)" = \
+    'authority read-1|mint write-1|rules write-1|ruleset write-1|mint write-2|rules write-2|ruleset write-2|push write-2' ] ||
+    fail 'approver push did not use a freshly minted and guarded token'
+  for phase in 'runs read-1' 'lifecycle close-out read-1' 'lifecycle pre-merge read-1' 'view read-1'; do
+    grep -Fxq "$phase" "$fixture/calls" || fail "missing read token use for $phase"
+  done
+  grep -Fxq 'create meta-1' "$fixture/calls" && grep -Fxq 'close meta-2' "$fixture/calls" ||
+    fail 'PR creation or close-out skipped its metadata token'
+  reset_approver_ship approver
+  cp "$fixture/head" "$fixture/remote"; approver_fixture_pr ''
+  run_approver_ship
+  [ "$rc" = 0 ] && [ "$(paste -sd '|' "$fixture/mutations")" = 'edit|close' ] &&
+    grep -Fxq 'edit meta-1' "$fixture/calls" || fail 'approver PR adoption did not use the metadata token'
+
+  reset_approver_ship
+  rm "$fixture/authority"
+  run_approver_ship --check-guard
+  [ "$rc" = 0 ] && [ ! -s "$fixture/mutations" ] &&
+    grep -Fxq 'effective rule=update ruleset_id=7 current_user_can_bypass=never run_count=1' "$fixture/out" &&
+    [ "$(awk '/^mint |^rules |^ruleset |^authority |^runs /' "$fixture/calls" | paste -sd '|' -)" = \
+      'mint write-1|rules write-1|ruleset write-1|mint read-1|runs read-1' ] ||
+    fail "guard check failed or entered a shipping phase: $(cat "$fixture/out")"
+  no_actions=true
+  run_approver_ship --check-guard
+  [ "$rc" = 5 ] && [ ! -s "$fixture/mutations" ] && grep -Fq 'Actions: read' "$fixture/out" ||
+    fail 'guard check did not diagnose missing Actions: read'
+  reset_approver_ship
+  cp "$fixture/head" "$fixture/remote"; approver_fixture_pr
+  no_actions=true
+  run_approver_ship
+  [ "$rc" = 5 ] && [ ! -s "$fixture/mutations" ] && grep -Fq 'Actions: read' "$fixture/out" ||
+    fail 'private CI read failure did not name Actions: read'
+  reset_approver_ship
+  cp "$fixture/head" "$fixture/remote"; approver_fixture_pr
+  : > "$fixture/remove-identity"
+  run_approver_ship
+  [ "$rc" = 5 ] && [ ! -s "$fixture/mutations" ] && ! grep -Fxq ambient "$fixture/calls" &&
+    grep -Fq 'required App identity is unavailable: approver' "$fixture/out" ||
+    fail "tracker close with missing App used an ambient login: $(cat "$fixture/out")"
+)
+approver_ship_tests || fail 'approver shipping regressions failed'
+
 test_timing_end
 fi # scenario
 

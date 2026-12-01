@@ -25,10 +25,10 @@
 
 | Role | Who (default) | Output |
 |------|---------------|--------|
-| **Plan / Close-out** | Claude | Analysis and implementation briefs, GitHub issues, then Tracker/Status updates, document move, and closing the tracking or Standard work issue after review. Commits with `git-claude`. |
+| **Plan / Close-out** | Claude | Analysis and implementation briefs, GitHub issues, then Tracker/Status updates, document move, and closing the tracking or Standard work issue after review. Can push plan branches when authorized. Commits with `git-claude`. |
 | **Execute** | Codex | Code that satisfies the issues generated from a plan, one logical commit per step, each recorded as a comment on its step issue. Commits with `git-codex`. |
 | **Review** | OpenCode | Reviews each completed step against the brief, returns findings or records approval; closes Strict sub-issues and relabels Standard work issues for close-out. Commits any review-note changes with `git-opencode`. |
-| **Own / merge / deploy** | Human | Approves plans, merges PRs, controls all pushes and releases. |
+| **Own / merge / deploy** | Human | Approves plans, merges default-branch PRs, and controls shipping permissions and releases. |
 
 **Review is a separate role on purpose.** The value is independence: the agent that wrote the
 code is not the agent that judges it. Claude may still run `/code-review` (§8) as a *second*
@@ -76,7 +76,7 @@ opt-out reassigns the review, it never leaves it to both.
   Close-out (Claude)                tick the Tracker, update Status and commit the doc move
         │
         ▼
-  ship (human)                      push once, open the PR and wait for CI and final review
+  ship / approver-ship             push once, open the PR and wait for CI and final review
         │                           then close the named issue and verify pre-merge readiness
         ▼
   Merge (human)  ────────────────▶  the PR. Reviewed issues are already closed;
@@ -85,7 +85,8 @@ opt-out reassigns the review, it never leaves it to both.
   agentic-flow clean <plan-id>     remove the merged plan branch and worktree
 ```
 
-The human approves, runs `agentic-flow run`, answers andon, runs `ship`, and merges.
+The human approves, runs `agentic-flow run`, answers andon, and merges default-branch PRs.
+The human runs `ship` or authorizes the planner to push plan branches with `approver-ship` (§6).
 The controller verifies station results and performs handoffs; supervised `run --once`
 skips the unattended entry gate. Interactive stations use the commands in §6.
 
@@ -145,6 +146,9 @@ file location. `agentic-flow token <role> --check` mints a repository-scoped tok
 and validates permissions without printing it. Configured identity failures never
 fall back to ambient credentials. Switching to distinct-account is an adoption
 decision that removes the accepted-risk= line from the policy.
+
+Approver shipping requires Contents write and Actions read on the approver App and
+an active default-branch update restriction. See [Approver shipping](ADOPTION.md#approver-shipping).
 
 ### Assurance profiles
 
@@ -440,6 +444,15 @@ Plans with an open PR from the previous two-push workflow finish on that path. `
 the in-progress doc with `close-out prep <doc> --pr <url>`. The closer commits it and the human
 runs `ship` again to push and verify the final head. Existing `Implementation PR: url=…`
 documents continue to verify.
+
+The planner can run `agentic-flow approver-ship <doc>` with the approver App. The
+command reads shipping permissions from the server's default branch. With
+`ship.push=approver`, it guards the default branch before any write and again with
+the exact token used for the HTTPS push. With `ship.push=human`, the remote branch
+must already have the exact local head and an open PR. CI and lifecycle evidence use
+the App's read token. PR metadata writes and tracker close-out use its approver token.
+The command reports when human merge is ready. Use `--check-guard` to verify the
+effective default-branch rule and Actions read access without making a write.
 
 ---
 

@@ -18,7 +18,12 @@ handoff_error() { echo "handoff: $*" >&2; }
 handoff_gh() { # Never persist credentials or print them in diagnostics.
   if [ -n "${HANDOFF_TOKEN:-}" ]; then
     GH_TOKEN=$HANDOFF_TOKEN review_bounded gh "$@"
-  else review_bounded gh "$@"; fi
+  elif [ -z "${AGENTIC_REQUIRE_IDENTITY:-}" ] || [ -n "${GH_TOKEN:-}" ]; then
+    review_bounded gh "$@"
+  else
+    handoff_error 'required App token is unavailable'
+    return 5
+  fi
 }
 
 handoff_identity() { # role, exit 7 means unavailable here, 5 means configured but broken
@@ -27,8 +32,12 @@ handoff_identity() { # role, exit 7 means unavailable here, 5 means configured b
   identity_load "$HANDOFF_ROOT" "$1" 2>/dev/null || rc=$?
   if [ "$rc" -eq 0 ]; then
     HANDOFF_LOGIN=$IDENTITY_LOGIN
-    HANDOFF_TOKEN=$(identity_token "$HANDOFF_ROOT" "$1") || return 5
+    HANDOFF_TOKEN=$(identity_token "$HANDOFF_ROOT" "$1") && [ -n "$HANDOFF_TOKEN" ] || return 5
   elif [ "$rc" -eq 6 ]; then
+    if [ -n "${AGENTIC_REQUIRE_IDENTITY:-}" ]; then
+      handoff_error "required App identity is unavailable: $1"
+      return 5
+    fi
     HANDOFF_LOGIN=$(handoff_gh api user --jq .login) || return 5
     case "$1" in executor) roles=$REVIEW_EXECUTORS ;; reviewer) roles=$REVIEW_REVIEWERS ;; approver) roles=$REVIEW_APPROVERS ;; *) return 5 ;; esac
     case "$roles" in *" $HANDOFF_LOGIN "*) ;; *) handoff_error "ambient login does not hold $1"; return 7 ;; esac

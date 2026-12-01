@@ -579,6 +579,17 @@ if ($action eq 'init') {
 } elsif ($action eq 'policy-lifts') {
     @args == 0 or usage();
     print $json->encode(resolve_policy_lifts("$root/config/command-policy-lifts.tsv")), "\n";
+} elsif ($action eq 'ship-authority') {
+    @args == 0 or usage();
+    my $source = 'default branch .agentic-flow/config';
+    my ($values) = read_layer(bounded_read(\*STDIN, $source), $source, 'project', 0);
+    my %authority;
+    for my $phase (qw(push merge)) {
+        my $value = $values->{"ship.$phase"} // 'human';
+        $value =~ /\A(?:human|approver)\z/ or error(2, "$source: invalid ship.$phase");
+        $authority{$phase} = $value;
+    }
+    print $json->encode(\%authority), "\n";
 } elsif ($action eq 'diagnose') {
     my $bytes = project_bytes();
     if (!defined $bytes) {

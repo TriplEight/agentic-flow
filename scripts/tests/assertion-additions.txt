@@ -1284,3 +1284,28 @@ fail	'station render changed the pending upgrade'
 fail	'unresolved PR listing reached attestation'
 fail	'upgrade did not install shipping lifts'
 fail	'upgrade overwrote the custom policy or stale station profiles'
+fail	"$phase guard accepted $defect: $(cat "$fixture/out")"
+fail	"$phase guard reached a write or ambient authentication after $defect"
+fail	"approver $scope accepted an extra permission"
+fail	"approver $scope check printed a token"
+fail	"approver $scope did not mint with the exact scope"
+fail	"approver push and close-out failed: $(cat "$fixture/out")"
+fail	"checkout permissions overrode server push authority: $(cat "$fixture/out")"
+fail	"guard check failed or entered a shipping phase: $(cat "$fixture/out")"
+fail	"human push with approver merge did not reach close-out: $(cat "$fixture/out")"
+fail	"missing identity returned $rc"
+fail	"missing read token use for $phase"
+fail	"reviewer can request $scope"
+fail	"tracker close with missing App used an ambient login: $(cat "$fixture/out")"
+fail	"unreadable or invalid server authority did not fail closed ($defect)"
+fail	'PR creation or close-out skipped its metadata token'
+fail	'approver PR adoption did not use the metadata token'
+fail	'approver allowed a push to the default branch'
+fail	'approver contents-write accepted a read-only contents token'
+fail	'approver push did not use a freshly minted and guarded token'
+fail	'approver pushed after its immediate guard failed'
+fail	'approver shipping regressions failed'
+fail	'approver shipping token scopes failed verification'
+fail	'guard check did not diagnose missing Actions: read'
+fail	'human push authority allowed creating a PR'
+fail	'private CI read failure did not name Actions: read'

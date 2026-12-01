@@ -216,8 +216,12 @@ to reconcile the plan without launching stations.</p>
   <li>Run <code>agentic-flow ship &lt;moved-doc&gt; --wait-review</code>. It runs
   <code>make ship-gate</code> when defined, pushes the prepared head and opens or adopts
   the PR. A retry can reuse a passing gate for the same inputs and skips the push when
-  the remote branch already carries the prepared SHA.</li>
-  <li>After CI passes, the reviewer runs <code>agentic-flow final-approve &lt;moved-doc&gt;</code>.
+  the remote branch already carries the prepared SHA. With approver shipping configured,
+  the planner can run <code>agentic-flow approver-ship &lt;doc&gt;</code> using the
+  approver App. The command checks the default-branch ruleset before an authorized
+  push of the plan branch.</li>
+  <li>If close-out attestation needs review after CI passes, the reviewer runs
+  <code>agentic-flow final-approve &lt;moved-doc&gt;</code>.
   The final verdict identifies the PR head, CI run and attempt. <code>ship</code> finishes
   close-out, closes the plan's tracking issue and checks pre-merge readiness. To invoke
   that final close-out action directly, use
