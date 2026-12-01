@@ -206,6 +206,12 @@ ship_gate() {
       ship_gate_forget "$record" "$key" || ship_error 'could not invalidate ship-gate record'
       ship_error 'could not inspect ship-gate target'; return 1 ;;
   esac
+  # CI runs make test before ship-gate, so a push that passes only ship-gate can still fail CI.
+  if ! make -C "$SHIP_ROOT" test; then
+    ship_gate_forget "$record" "$key" || ship_error 'could not invalidate ship-gate record'
+    ship_error 'make test failed; stopping before push'
+    return 1
+  fi
   if ! make -C "$SHIP_ROOT" ship-gate; then
     ship_gate_forget "$record" "$key" || ship_error 'could not invalidate ship-gate record'
     ship_error 'ship-gate failed; stopping before push'

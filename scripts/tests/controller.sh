@@ -619,7 +619,7 @@ CLOSER
       command git "$@"
     fi
   }
-  local remote_response=branch gate_result=pass
+  local remote_response=branch gate_result=pass test_result=pass
   local record="$fixture/.git/agentic-flow/gate/shipping-fixture.json"
   handoff_read() {
     [ "$1" = 1 ] || return 99
@@ -662,6 +662,7 @@ CLOSER
     shift 2
     case "$#:$*" in
       '2:-q ship-gate') printf 'probe\n' >> "$stored/probe"; return 1 ;;
+      '1:test') printf 'test\n' >> "$stored/tests"; [ "$test_result" = pass ] ;;
       '1:ship-gate')
         printf 'gate\n' >> "$stored/actions"
         if [ "${SHIP_FORCE_GATE:-false}" = true ] && [ -e "$record" ]; then
@@ -753,7 +754,7 @@ CLOSER
   ready=true
   retry_ship() {
     : > "$stored/actions"; : > "$stored/notify"; : > "$stored/api"; : > "$stored/ci"
-    : > "$stored/probe"
+    : > "$stored/probe"; : > "$stored/tests"
     ship_cmd ship "$source" --wait-review "$@" > "$stored/out" 2>&1
   }
   check_ship_retry() {
@@ -761,6 +762,7 @@ CLOSER
     [ "$(awk '/^gate$/ {n++} END {print n+0}' "$stored/actions")" = "$gated" ] \
       || fail "ship retry gate count differs: $(cat "$stored/out")"
     [ "$(grep -c '^probe$' "$stored/probe")" = "$gated" ] || fail 'ship retry gate probe count differs'
+    [ "$(grep -c '^test$' "$stored/tests")" = "$gated" ] || fail 'ship retry make test count differs'
     [ "$(awk '/^push$/ {n++} END {print n+0}' "$stored/actions")" = "$pushed" ] \
       || fail "ship retry push count differs: $(cat "$stored/out")"
     [ "$(grep -c '^pushing — touch your key now$' "$stored/out")" = "$pushed" ] &&
@@ -835,6 +837,15 @@ CLOSER
     [ ! -e "$record" ] && [ ! -s "$stored/ci" ] || fail 'failed forced gate left evidence or proceeded'
   gate_result=pass
   retry_ship || fail 'ordinary ship did not retry a failed forced gate'
+  check_ship_retry 1 0
+
+  # A failing make test stops ship before ship-gate, CI and the push, and leaves no gate record.
+  test_result=fail rc=0
+  retry_ship --force-gate || rc=$?
+  [ "$rc" = 1 ] && [ ! -s "$stored/actions" ] && [ "$(grep -c '^test$' "$stored/tests")" = 1 ] &&
+    [ ! -e "$record" ] && [ ! -s "$stored/ci" ] || fail 'failed make test did not stop ship before the gate and push'
+  test_result=pass
+  retry_ship || fail 'ordinary ship did not retry after a failed make test'
   check_ship_retry 1 0
 
   # Reuse the approved close-out and compare adoption with the body from creation.

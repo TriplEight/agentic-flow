@@ -427,8 +427,8 @@ Rules:
    worktree with no PR, `ship` can prepare and commit this change using `AGENTIC_CLOSER_COMMIT`
    (defaults to `git-claude` when installed). If no closer command is available, `ship` stages
    the close-out and stops before pushing so the closer can commit it.
-2. The human runs `agentic-flow ship <doc> --wait-review`. It runs `make ship-gate` when
-   available, pushes the prepared head once, opens the PR, and waits for CI and any required review.
+2. The human runs `agentic-flow ship <doc> --wait-review`. It runs `make test` and then
+   `make ship-gate` when the latter is available, pushes the prepared head once, opens the PR, and waits for CI and any required review.
    On a re-run, it reuses a green gate record for the same tree, gate inputs, and harness
    version. `--force-gate` clears the matching record and reruns the gate. It skips the push
    when it can confirm that the branch at the configured push destination already has the

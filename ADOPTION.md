@@ -188,8 +188,8 @@ in the adopting project's risk register, or assign another CLI. Use supervised
 one station. Answer andon, then run `ship <doc>` from the plan worktree when ready. For
 a new PR, `ship` prepares and commits the close-out before its first push. If it stops
 with a staged close-out, commit it before resuming `ship`. When resuming after CI or
-final review, `ship` reuses a green `make ship-gate` result for the same tree, gate inputs,
-and harness version. It skips pushing when it confirms the destination branch has the
+final review, `ship` reuses a green `make test` and `make ship-gate` result for the same tree,
+gate inputs, and harness version. It skips pushing when it confirms the destination branch has the
 exact head. Use `ship <doc> --force-gate` to rerun the optional gate. Merge after the
 shipping checks pass.
 
