@@ -129,13 +129,13 @@ TRIAGE header. Don't edit between the markers by hand.
 | feature-progressive-assurance-profiles | Feature | 🕰️ Superseded | done |
 | feature-review-followups-186 | Feature | ✅ Done | done |
 | feature-setup-upgrade-wizard | Feature | ✅ Done | done |
+| feature-ship-automation | Feature | ✅ Done | done |
 | feature-station-hardening | Feature | ✅ Done | done |
 | feature-test-streamlining | Feature | ✅ Done | done |
 | feature-uninstall | Feature | ✅ Done | done |
 | feature-upgrade-surface | Feature | ✅ Done | done |
 | product-roadmap-history | Product Analysis | ✅ Decided | done |
 | feature-role-signing | Feature | 🟦 Proposal | inprogress |
-| feature-ship-automation | Feature | 🟦 Proposal | inprogress |
 | product-harness-configurability | Product Analysis | ✅ Decided | inprogress |
 | product-harness-factory-optimization | Product Analysis | ✅ Decided | inprogress |
 <!-- END: generated index -->

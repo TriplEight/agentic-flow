@@ -1,16 +1,15 @@
 <!-- TRIAGE (first pass · 2026-11-30) -->
-> **Type:** Feature · **Status:** 🟦 Proposal
+> **Type:** Feature · **Status:** ✅ Done
 > **Assurance:** Strict
 > A new `approver-ship` command lets the approver push the plan branch, finish close-out after green CI, and merge non-default bases, using only the approver App's token after a server-side guard. A head that adds exactly one close-out commit is attested automatically, so no reviewer final approval is needed. `ship` stays the human's. Permissions are project keys asked by `setup` and read from the default branch. Revised six times after review on 2026-11-30 and 2026-12-01; draft for approval; nothing is executed.
 
 # Feature — Approver-driven shipping
 
 ## Tracker
-- [ ] s-1 — attest a one-commit close-out head without a reviewer comment — open
-- [ ] s-2 — shipping permission keys, lifted only in the planner's command policy — open
-- [ ] s-3 — `approver-ship`: authority, guard, and the approver push — open
-- [ ] s-4 — `approver-ship`: resumable merge into the approved non-default base — open
-
+- [x] s-1 — #246; approved=f640974b0f9c0d06d14d9304c3524e16efba08ed; submissions=f640974b0f9c0d06d14d9304c3524e16efba08ed
+- [x] s-2 — #247; approved=8dcdcf3e16e4098c6f69374723877c48ab4687ff; submissions=8dcdcf3e16e4098c6f69374723877c48ab4687ff
+- [x] s-3 — #248; approved=fcca4bba665d76b36ae0028db149257afaa44cd1; submissions=fcca4bba665d76b36ae0028db149257afaa44cd1
+- [x] s-4 — #249; approved=5058b6a81996f48fd3a25add59e664e3b474a67c; submissions=5058b6a81996f48fd3a25add59e664e3b474a67c
 ---
 
 # Part A — Analysis
@@ -589,10 +588,10 @@ rerun. Reruns are safe at every phase. A default-branch PR is never merged by
 - **Tracking issue:** url=https://github.com/wabkebab/agentic-flow/issues/245
 - **Approval:** status=approved; by=wabkebab; at=2026-12-01; rev=8ec070df1ee1f3077cf64c3893c2f7ef1b200725
 - **Implementation head:** source=pr-head
-- **Implementation PR:** pending
+- **Implementation PR:** source=final-approval
 - **Verification evidence:** source=final-approval-run
 - **Review verdict:** source=close-out-attestation
-- **Memory:** pending
+- **Memory:** status=n/a
 - Close-out: `ship` finalizes Status and Tracker, sets TRIAGE to Done, and commits this
   document's move and the updated index before the first push. It opens the PR and
   waits for CI. The reviewer runs `final-approve` to record the PR, head, and run attempt
