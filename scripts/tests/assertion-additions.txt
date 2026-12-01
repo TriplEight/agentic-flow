@@ -1309,3 +1309,28 @@ fail	'approver shipping token scopes failed verification'
 fail	'guard check did not diagnose missing Actions: read'
 fail	'human push authority allowed creating a PR'
 fail	'private CI read failure did not name Actions: read'
+fail	"append accepted $malformed_merge"
+fail	"approved-base merge after $merge_mode did not resolve on rerun"
+fail	"closed tracker did not resume with one guarded merge: $(cat "$fixture/out")"
+fail	"concurrent loser failed: $(cat "$fixture/second-out")"
+fail	"concurrent winner failed: $(cat "$fixture/first-out")"
+fail	"incident for $merge_mode did not stop before phase selection"
+fail	"missing human fallback for $merge_mode"
+fail	"missing rerun fallback for $merge_mode"
+fail	"replay accepted $malformed_merge"
+fail	"retried merge after $merge_mode"
+fail	"wrong merge ledger for $merge_mode"
+fail	"wrong mutation log for $merge_mode"
+fail	'closed tracker with pending projection did not resume'
+fail	'concurrent approvers did not reserve exactly one merge'
+fail	'first invocation did not reach the merge read'
+fail	'fresh by-number base mismatch reached the merge'
+fail	'matching merged PR without a ledger reservation did not report completion'
+fail	'merge guard changed after close-out without refusing'
+fail	'merged PR rerun did not exit with the clean command'
+fail	'metric merge attempt failed'
+fail	'metric merge result failed'
+fail	'missing GitHub merge refusal'
+fail	'recorded incident disappeared on rerun'
+fail	'retarget during merge did not report an incident'
+fail	'two matching open and merged candidates reached shipping'

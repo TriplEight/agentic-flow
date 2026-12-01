@@ -14,7 +14,11 @@ ship_gate_tests() (
   SHIP_HEAD=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   SHIP_CI_TIMEOUT=3600
   HANDOFF_REPO=owner/repo SHIP_TITLE=Fixture SHIP_PLAN=fixture
-  SHIP_PR='{"number":3,"url":"https://github.com/owner/repo/pull/3","title":"Fixture","bodyIsBlank":false}'
+  printf '%s\n' '- **Tracking issue:** url=https://github.com/owner/repo/issues/1' > docs/done/plan.md
+  local test_pr
+  test_pr=$(jq -nc --arg head "$SHIP_HEAD" \
+    '{number:3,url:"https://github.com/owner/repo/pull/3",title:"Fixture",bodyIsBlank:false,headRefOid:$head}')
+  SHIP_PR=$test_pr
   export SHIP_GATE_ACTIONS="$fixture/actions"
   git() {
     case "$1" in
@@ -28,8 +32,8 @@ ship_gate_tests() (
   ship_pr_body() { return 0; }
   close_out_cmd() { printf '%s\n' "$1" >> "$SHIP_GATE_ACTIONS"; }
   handoff_gh() { printf 'pr-create\n' >> "$SHIP_GATE_ACTIONS"; }
-  ship_pr() { SHIP_PR='{"number":3,"url":"https://github.com/owner/repo/pull/3","title":"Fixture","bodyIsBlank":false}'; }
-  ship_wait_visibility() { return 0; }
+  handoff_read() { JOURNAL_TOPOLOGY=work-standard HANDOFF_REPLAY='{"state":"closing"}'; }
+  ship_wait_visibility() { SHIP_PR=$test_pr; }
   ship_wait_ci() { return 0; }
   ship_lifecycle() { printf 'READY fixture\n'; }
   andon_desktop() { :; }
