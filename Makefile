@@ -32,7 +32,9 @@ test-one:       ## one harness group: F=controller|stations supports S=tag[,tag]
 
 .PHONY: ship-gate
 # The fresh exported runner receives --full --all-groups, regardless of Git scope.
-ship-gate:      ## full exported regression suite and scaffold shell lint (close-out / CI)
+# `make test`'s source-tree full suite runs here too, so a push never passes a gate CI would fail.
+ship-gate:      ## source full suite, full exported regression suite and scaffold shell lint (close-out / CI)
+	@scripts/self-test.sh --full
 	@scripts/self-test.sh --ship-gate
 	@scripts/shell-inventory.sh --lint
 
