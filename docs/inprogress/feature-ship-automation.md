@@ -1,7 +1,7 @@
 <!-- TRIAGE (first pass · 2026-11-30) -->
 > **Type:** Feature · **Status:** 🟦 Proposal
 > **Assurance:** Strict
-> A new `approver-ship` command lets the approver push the plan branch, finish close-out after green CI, and merge non-default bases, using only the approver App's token after a server-side guard. A head that adds exactly one close-out commit is attested automatically, so no reviewer final approval is needed. `ship` stays the human's. Permissions are project keys asked by `setup` and read from the default branch. Revised five times after review on 2026-11-30 and 2026-12-01; draft for approval; nothing is executed.
+> A new `approver-ship` command lets the approver push the plan branch, finish close-out after green CI, and merge non-default bases, using only the approver App's token after a server-side guard. A head that adds exactly one close-out commit is attested automatically, so no reviewer final approval is needed. `ship` stays the human's. Permissions are project keys asked by `setup` and read from the default branch. Revised six times after review on 2026-11-30 and 2026-12-01; draft for approval; nothing is executed.
 
 # Feature — Approver-driven shipping
 
@@ -132,8 +132,9 @@ as stacked phase branches. Which of these the approver may do should be chosen i
    merged, whoever merged it. A 4xx refusal is reported with GitHub's reason and also
    falls back to the human, so the ledger needs no retry state. The residual retarget
    race is accepted below.
-7. **Resumable.** A rerun first reconciles an unresolved merge attempt. Otherwise, a merged
-   PR at the head on the approved base means done. If the tracker is closed, it re-runs
+7. **Resumable.** A rerun first reports any recorded `incident` from the ledger and stops
+   with a non-zero exit, before phase selection. It then reconciles an unresolved merge
+   attempt. Otherwise, a merged PR at the head on the approved base means done. If the tracker is closed, it re-runs
    `pre-merge` and goes to the merge phase.
 
 ### Option B — let the controller run `approver-ship` after "ready to ship"
@@ -171,6 +172,9 @@ No change.
   - a retarget between `approver-ship`'s base read and GitHub's merge is detected and
     reported, but not prevented. Only repository writers can retarget, and stations have
     `gh` denied;
+  - the one-request-per-PR reservation lives in the local ledger, which worktrees of one
+    clone share. `approver-ship` run from two independent clones of the same repository
+    could each send a request;
   - an interactive Codex or OpenCode session started before an upgrade's re-render keeps
     its loaded policy until restarted.
 
@@ -196,6 +200,8 @@ No change.
 | 4 | Timeout hides a wrong-base merge | A ledger `merge-attempt` record is reconciled by PR number; wrong base is an incident; unknown or incident blocks further merges; retarget-plus-timeout test |
 | 5 | An open PR after a timeout does not prove no merge | Only a read showing the PR merged resolves an attempt; the approver never re-sends; open-then-merged regression |
 | 5 | Admission check separate from the append; no attempt correlation | One approver merge request per PR: the ledger admits one attempt per PR under its append lock, so the append is the reservation, and the PR number keys the result to its attempt; concurrent-invocation and replay tests; existing `ship` records unchanged |
+| 6 | A recorded incident disappears on the next rerun | Startup reports recorded incidents from the ledger before phase selection; rerun-with-incident case in scenario 13 |
+| 6 | DoD and invariant overclaim | Scoped to the local ledger, the pre-request base check and by-number reconciliation; independent clones are an accepted risk |
 
 ## Interface (before the implementation)
 
@@ -219,8 +225,8 @@ identity_token <root> approver [--check] --contents-write     # today's set, con
 
 handoff_identity: AGENTIC_REQUIRE_IDENTITY=<role> turns "no identity" (6) into 5
 
-approver-ship start: reconcile an unresolved merge attempt -> authority -> preflight guard
-  -> phases
+approver-ship start: report a recorded incident (stop) -> reconcile an unresolved merge
+  attempt -> authority -> preflight guard -> phases
 
 ledger records (plan ledger, kind=ship, each with its own ship ID; records without
   `merge` are unchanged and replay as today):
@@ -358,7 +364,10 @@ and each scenario asserts the log exactly.
       reads the PR merged into the approved base and records `merged`. Total: one.
     - **Retarget plus timeout:** the stub retargets to `phase-y`, accepts the merge, then
       times out. The rerun reads PR `<n>` by number, records the incident, and sends no
-      request. Later reruns keep reporting it.
+      request.
+    - **Recorded incident:** a rerun with that incident already in the ledger reports it
+      again from the ledger before phase selection, exits non-zero, and sends no merge
+      request.
     - While the PR read fails, the attempt stays unresolved, and reruns send no request.
 14. **Setup.** `setup` prompts for both keys, re-renders, and says values take effect from
     the default branch.
@@ -377,8 +386,11 @@ and each scenario asserts the log exactly.
 - Every contents-write token is minted for exactly one push or merge, and used only after
   a guard passes on that token. No other `approver-ship` write can change a ref.
 - No station launches with a profile that lacks the built-in `approver-ship` denies.
-- The approver sends at most one merge request per PR. The ledger admits its attempt
-  atomically before the request, and only a read showing the PR merged resolves it.
+- Per local ledger, the approver sends at most one merge request per PR. The ledger admits
+  its attempt atomically before the request, and only a read showing the PR merged
+  resolves it. A recorded incident is reported on every rerun.
+- The approver sends a merge request only after a fresh read shows the approved base. A
+  merge that lands elsewhere is reported by number as an incident.
 - Attestation never accepts what it cannot prove.
 - `config/command-policy.tsv`'s format is unchanged. Bash 3.2 compatible.
 
@@ -534,7 +546,9 @@ credential is reachable from `approver-ship`, and CI evidence reads use the read
   attempt, so the existing append lock makes the attempt append an atomic reservation.
   Records without `merge` validate and replay as today, and merge records are not counted
   as human touches.
-- **Reconcile:** at startup, find the plan's unresolved attempt. Read that PR by number.
+- **Incidents:** at startup, before phase selection, any `incident` result in the plan's
+  ledger is reported again with its PR and base, and the run exits non-zero.
+- **Reconcile:** then find the plan's unresolved attempt. Read that PR by number.
   Append `merged` or `incident` per the approach; otherwise append nothing. An incident
   stops the run before any phase. An unresolved attempt for the current PR skips the
   merge and prints the human line. A rejected append re-reads the ledger and reports what
@@ -556,9 +570,10 @@ credential is reachable from `approver-ship`, and CI evidence reads use the read
 **Test:** scenarios 10 (merge path), 12, 13 and 16 under the controller `ship` and
 `ledger` tags.
 
-**DoD:** a stacked plan's PR merges only into its approved base, and reruns are safe at
-every phase. A default-branch PR is never merged by `approver-ship`, and no PR receives a
-second approver merge request.
+**DoD:** a stacked plan's merge request is sent only after a fresh read shows the approved
+base, and a merge that lands elsewhere is reported as an incident on that run and every
+rerun. Reruns are safe at every phase. A default-branch PR is never merged by
+`approver-ship`, and the local ledger admits one approver merge request per PR.
 **Verify:** `make test-one F=controller S=ship,ledger`
 **Risks:**
 - A timeout can hide a completed merge, possibly into another base. Only a by-number read
