@@ -57,8 +57,9 @@ close_out_delta() { # root from to source-doc done-doc tmp; diagnostics on stdou
   [ "$invalid" = false ]
 }
 
-close_out_attest() { # repo head tmp; lifecycle's parsed doc and evidence helpers are shared
-  local repo=$1 head=$2 tmp=$3 doc source done_doc approval rev base step number approved submissions previous first start commit path expected actual latest run_id attempt
+close_out_attest() { # repo head tmp base [single-commit]; shares lifecycle evidence helpers
+  local repo=$1 head=$2 tmp=$3 base=$4 guard=${5:-}
+  local doc source done_doc approval rev step number approved submissions previous first start commit path expected actual merge parents
   doc=${DOC#"$ROOT"/}
   case "$doc" in docs/done/*.md) ;; *) echo 'attestation requires a done document'; return 1 ;; esac
   source="docs/inprogress/${doc##*/}" done_doc=$doc
@@ -82,8 +83,8 @@ close_out_attest() { # repo head tmp; lifecycle's parsed doc and evidence helper
   close_out_load "$ROOT" "$doc" "$tmp/attest" || return 1
   [ "$(printf '%s' "$CLOSE_SPEC" | jq -r .id)" = "$(brief_parse "$tmp/approved-doc" "$source" "$rev" | jq -r .id)" ] || return 1
   [ "$CLOSE_TARGET" = "$issue_number" ] || { echo 'Tracking issue differs from plan'; return 1; }
-  base=$(git -C "$ROOT" merge-base main "$head") || return 1
-  [ -z "$(git -C "$ROOT" rev-list --merges "$base..$head")" ] || { echo 'merge commit in attestation range'; return 1; }
+  merge=$(git -C "$ROOT" rev-list --merges --max-count=1 "$base..$head") || return 1
+  [ -z "$merge" ] || { echo 'merge commit in attestation range'; return 1; }
   previous=''
   while IFS="$(printf '\t')" read -r step number approved submissions _; do
     verify_step_review "$repo" "$number" "$step" "$tmp/attest" "$head" || return 1
@@ -106,6 +107,10 @@ close_out_attest() { # repo head tmp; lifecycle's parsed doc and evidence helper
     fi
     previous=$approved
   done < "$tmp/attest/steps"
+  if [ "$guard" = single-commit ]; then
+    parents=$(git -C "$ROOT" show --no-patch --format=%P "$head") || return 1
+    [ "$parents" = "$previous" ] || { echo 'PR head must have the last approved head as its only parent'; return 1; }
+  fi
   close_out_delta "$ROOT" "$previous" "$head" "$source" "$done_doc" "$tmp" || return 1
   # Verify that the allowed index region really is generated from this head.
   mkdir -p "$tmp/snapshot/docs" || return 1

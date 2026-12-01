@@ -685,7 +685,7 @@ CLOSER
   close_out_cmd prep "$source" --dry-run > "$stored/out" || fail 'close-out prep failed in a linked worktree'
   grep -Fq "Would move $source to $dest" "$stored/out" && [ -z "$(git status --porcelain)" ] ||
     fail 'close-out dry run changed or omitted the worktree paths'
-  for mode in dirty prep-stray commit-fail commit-noop manual create-fail ci-fail happy; do
+  for mode in dirty prep-stray commit-fail commit-noop manual create-fail ci-fail automatic happy; do
     command git reset --hard "$tip" >/dev/null
     rm -f "$stored/pr" "$stored/remote-head" "$stored/pr-body" "$record"
     : > "$stored/actions"
@@ -696,6 +696,8 @@ CLOSER
     esac
     if [ "$mode" = manual ]; then
       AGENTIC_CLOSER_COMMIT='' ship_cmd ship "$source" > "$stored/out" 2>&1 || rc=$?
+    elif [ "$mode" = automatic ]; then
+      ship_cmd ship "$source" > "$stored/out" 2>&1 || rc=$?
     else
       ship_cmd ship "$source" --wait-review > "$stored/out" 2>&1 || rc=$?
     fi
@@ -722,6 +724,11 @@ CLOSER
         ship_cmd ship "$source" > "$stored/out" 2>&1 || fail 'ship could not retry PR creation' ;;
       ci-fail)
         [ "$rc" = 1 ] && [ "$(paste -sd '|' "$stored/actions")" = 'prep|commit|gate|push|update|create' ] || fail 'failed CI advanced close-out' ;;
+      automatic)
+        [ "$rc" = 0 ] || fail "shipping with attested evidence failed: $(cat "$stored/out")"
+        [ "$(paste -sd '|' "$stored/actions")" = 'prep|commit|gate|push|update|create|close-out|finish|pre-merge' ] ||
+          fail 'attested shipping did not close the tracker and check pre-merge on the first pass'
+        if grep -Fq 'final-head approval needed' "$stored/out"; then fail 'attested shipping waited for a reviewer'; fi ;;
       happy)
         [ "$rc" = 0 ] || fail "single-push shipping failed: $(cat "$stored/out")"
         grep -q '^prep$' "$stored/actions" || fail 'ship skipped prep'
@@ -733,7 +740,7 @@ CLOSER
         grep -qF -- '[Tracking issue](https://github.com/owner/repo/issues/1)' "$stored/pr-body" || fail 'PR did not link to the tracker'
         grep -qFx -- '## Feature — Single push' "$stored/pr-body" || fail 'PR did not show the approved title' ;;
     esac
-    case "$mode" in manual|create-fail|ci-fail|happy)
+    case "$mode" in manual|create-fail|ci-fail|automatic|happy)
       [ "$(grep -c '^update$' "$stored/actions")" = 1 ] || fail 'close-out updated the remote more than once'
       [ "$(grep -c '^push$' "$stored/actions")" = 1 ] || fail 'close-out attempted more than one push' ;;
     esac

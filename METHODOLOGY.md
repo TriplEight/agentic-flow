@@ -419,18 +419,20 @@ Rules:
 
 1. After all steps are approved, use `agentic-flow close-out prep <doc>` in the plan worktree
    and commit the staged doc move and index. Prep writes `Implementation PR: source=final-approval`
-   so the PR can be resolved from the reviewer's final approval after it exists. On a clean
+   so verification can resolve the PR after it exists. On a clean
    worktree with no PR, `ship` can prepare and commit this change using `AGENTIC_CLOSER_COMMIT`
    (defaults to `git-claude` when installed). If no closer command is available, `ship` stages
    the close-out and stops before pushing so the closer can commit it.
 2. The human runs `agentic-flow ship <doc> --wait-review`. It runs `make ship-gate` when
-   available, pushes the prepared head once, opens the PR, and waits for CI and final review.
+   available, pushes the prepared head once, opens the PR, and waits for CI and any required review.
    On a re-run, it reuses a green gate record for the same tree, gate inputs, and harness
    version. `--force-gate` clears the matching record and reruns the gate. It skips the push
    when it can confirm that the branch at the configured push destination already has the
    exact head. A review bounce that changes the head requires another push and fresh evidence.
-3. After CI succeeds, the reviewer records final approval for that PR, head, run, and attempt
-   with `agentic-flow final-approve <moved-doc>`. `ship` finishes close-out, closes the tracker
+3. After CI succeeds, `ship` verifies that the PR head is a single close-out commit on top
+   of the last approved step. If attestation fails, the reviewer records final approval for
+   that PR, head, run, and attempt with `agentic-flow final-approve <moved-doc>`.
+   With either form of evidence, `ship` finishes close-out, closes the tracker
    or Standard work issue, and checks pre-merge readiness. The human merges and runs
    `agentic-flow clean <plan-id>`. Cleanup requires the plan tip to be an ancestor of the base.
 
