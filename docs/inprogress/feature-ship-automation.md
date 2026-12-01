@@ -1,7 +1,7 @@
 <!-- TRIAGE (first pass · 2026-11-30) -->
 > **Type:** Feature · **Status:** 🟦 Proposal
 > **Assurance:** Strict
-> A new `approver-ship` command lets the approver push the plan branch, finish close-out after green CI, and merge non-default bases, using only the approver App's token after a server-side guard. A head that adds exactly one close-out commit is attested automatically, so no reviewer final approval is needed. `ship` stays the human's. Permissions are project keys asked by `setup` and read from the default branch. Revised four times after review on 2026-11-30; draft for approval; nothing is executed.
+> A new `approver-ship` command lets the approver push the plan branch, finish close-out after green CI, and merge non-default bases, using only the approver App's token after a server-side guard. A head that adds exactly one close-out commit is attested automatically, so no reviewer final approval is needed. `ship` stays the human's. Permissions are project keys asked by `setup` and read from the default branch. Revised five times after review on 2026-11-30 and 2026-12-01; draft for approval; nothing is executed.
 
 # Feature — Approver-driven shipping
 
@@ -112,22 +112,28 @@ as stacked phase branches. Which of these the approver may do should be chosen i
    `current_user_can_bypass` as `never`. Anything else refuses, including a missing field.
    A `--check-guard` mode runs only mint and guard, so the owner can verify the live
    response with the real installation token before enabling the keys.
-6. **Merge only into the approved base.** Re-read the PR. Its base must equal the brief's
-   base, which must not be the default branch. Before sending the merge, `approver-ship`
-   appends a `merge-attempt` record to the plan's local ledger (in the Git common dir,
-   outside any branch). The record holds the PR number, head and approved base. Then it
-   merges with `sha=<head>`. GitHub cannot bind the base in the merge request, so every
-   result is reconciled by PR number, not by branch:
-   - merged into the approved base: done;
-   - merged into another base: an **incident**, with a desktop alert and a non-zero exit;
-   - still open and not merged: the attempt resolved without a merge, and a retry is
-     allowed;
-   - unreadable: **unknown**.
+6. **Merge only into the approved base, at most once per PR.** Re-read the PR. Its base
+   must equal the brief's base, which must not be the default branch. The approver sends
+   at most one merge request per PR. Before sending it, `approver-ship` appends a merge
+   attempt to the plan's local ledger (in the Git common dir, outside any branch). The
+   attempt holds the PR number, head, approved base and the invocation's ship ID. The
+   ledger admits it under its existing append lock only if that PR has no attempt yet.
+   The append is the reservation: a concurrent invocation's append is rejected, and that
+   invocation sends nothing. Then `approver-ship` merges with `sha=<head>`. GitHub cannot
+   bind the base in the merge request, so only a read of the PR by number decides the
+   result:
+   - merged into the approved base at the attempt's head: a `merged` result;
+   - merged any other way: an `incident` result, with a desktop alert and a non-zero exit;
+   - anything else (open, refused, timed out, unreadable): no result. The attempt stays
+     **unresolved**, because GitHub may still be processing the request.
 
-   An attempt that is unknown or an incident blocks every further merge of that PR. A
-   rerun reconciles the open attempt first. The residual race is accepted below.
-7. **Resumable.** A rerun first reconciles any open `merge-attempt`. Otherwise, a merged PR
-   at the head on the approved base means done. If the tracker is closed, it re-runs
+   The approver never re-sends an unresolved attempt. Each rerun reads the PR again and
+   prints the human merge line. The attempt resolves only when a read shows the PR
+   merged, whoever merged it. A 4xx refusal is reported with GitHub's reason and also
+   falls back to the human, so the ledger needs no retry state. The residual retarget
+   race is accepted below.
+7. **Resumable.** A rerun first reconciles an unresolved merge attempt. Otherwise, a merged
+   PR at the head on the approved base means done. If the tracker is closed, it re-runs
    `pre-merge` and goes to the merge phase.
 
 ### Option B — let the controller run `approver-ship` after "ready to ship"
@@ -157,6 +163,8 @@ No change.
   requests them, and existing mints keep today's exact set.
 - Approver mode requires an App identity and a default-branch ruleset the approver cannot
   bypass. Single-account projects keep `ship` only.
+- The approver sends at most one merge request per PR. A refused or unresolved merge falls
+  back to the human merge line, which is today's behavior.
 - **Accepted risks** (recorded at close-out in `docs/accepted_risks.md`):
   - credential-bearing code comes from the checkout, as all harness code does today;
   - the App can still write other branches, tags and releases;
@@ -166,7 +174,7 @@ No change.
   - an interactive Codex or OpenCode session started before an upgrade's re-render keeps
     its loaded policy until restarted.
 
-## Review corrections (2026-11-30)
+## Review corrections (2026-11-30 to 2026-12-01)
 
 | Round | Finding | Answer |
 |-------|---------|--------|
@@ -186,6 +194,8 @@ No change.
 | 3 | Guard scope unclear | The guard covers contents-write tokens (push, merge); metadata writes use the approver set; a preflight guard runs before any write; handoff refuses ambient fallback |
 | 4 | Self-check sees files, not the caller's loaded policy | Built-in deny rows loaded regardless of the customized table; the existing launcher policy check refuses stale station profiles; the self-check is removed; a station launch is tested with the candidate pending |
 | 4 | Timeout hides a wrong-base merge | A ledger `merge-attempt` record is reconciled by PR number; wrong base is an incident; unknown or incident blocks further merges; retarget-plus-timeout test |
+| 5 | An open PR after a timeout does not prove no merge | Only a read showing the PR merged resolves an attempt; the approver never re-sends; open-then-merged regression |
+| 5 | Admission check separate from the append; no attempt correlation | One approver merge request per PR: the ledger admits one attempt per PR under its append lock, so the append is the reservation, and the PR number keys the result to its attempt; concurrent-invocation and replay tests; existing `ship` records unchanged |
 
 ## Interface (before the implementation)
 
@@ -209,12 +219,16 @@ identity_token <root> approver [--check] --contents-write     # today's set, con
 
 handoff_identity: AGENTIC_REQUIRE_IDENTITY=<role> turns "no identity" (6) into 5
 
-approver-ship start: reconcile open merge-attempt -> authority -> preflight guard -> phases
+approver-ship start: reconcile an unresolved merge attempt -> authority -> preflight guard
+  -> phases
 
-ledger records (plan ledger, kind=ship):
-  merge-attempt {pr, head, base}   appended before the merge request
-  merge-result  {pr, outcome: merged|not-merged|incident|unknown}
-  an attempt without a merged/not-merged result blocks further merges of that PR
+ledger records (plan ledger, kind=ship, each with its own ship ID; records without
+  `merge` are unchanged and replay as today):
+  merge:{event:"attempt", pr, head, base, invocation}      appended before the request
+  merge:{event:"result", pr, outcome:"merged"|"incident", invocation}
+  replay rejects a second attempt for a PR, a result without an attempt, a second result
+  an attempt without a result is unresolved; the approver never merges that PR again
+  merge records are not counted as human touches
 ship_authority <key> -> approver | human | unknown     # default branch, read token
 ship_guard <token> -> 0 | refuse
   GET rules/branches/<default>: some rule type=update with a ruleset_id;
@@ -247,7 +261,7 @@ after the fact.
 | Any approver mint | exit 5, no fallback | refuse | n/a |
 | Workflow runs with the read token | exit 5 | exit 5; a 404 names Actions: read | n/a |
 | HTTPS push | fail; a rerun skips the push when the remote has the head | n/a | as today |
-| Merge | reconcile by PR number; unknown blocks further merges | same | wrong base is an incident and blocks |
+| Merge | attempt stays unresolved; reruns read by PR number and never re-send | same | merged at the wrong base or head is an incident |
 
 Bounds: listings are capped at 100 and must fit one page. Every `gh`/`curl` call uses
 `review_bounded`/`bounded_gh`. Each token is minted per mutation.
@@ -334,16 +348,28 @@ and each scenario asserts the log exactly.
     - The stub retargets the PR between the read and the merge: the merge happens. The
       by-number reconcile reports an incident, the exit is non-zero, and no "merged" claim
       is printed.
-13. **Resume.** Four cases:
-    - A merge refused before acceptance resolves as not-merged, and a rerun retries it.
-    - A merge that times out after acceptance into the approved base is reconciled on
-      rerun as done, with no second merge.
+13. **Resume.** Each case asserts the number of merge requests in the log:
+    - A 4xx refusal prints GitHub's reason and the human line. A rerun sends no request
+      and prints the human line again. Total: one.
+    - A merge that times out after acceptance into the approved base is recorded as
+      `merged` on rerun. Total: one.
+    - **Still processing:** the merge times out, and the first rerun reads the PR as open.
+      It records no result, sends no request and prints the human line. The next rerun
+      reads the PR merged into the approved base and records `merged`. Total: one.
     - **Retarget plus timeout:** the stub retargets to `phase-y`, accepts the merge, then
-      times out. The rerun reconciles PR `<n>` by number, reports the incident, and makes
-      no merge call. Later reruns keep reporting it.
-    - While the PR read fails, the attempt stays unknown, and reruns make no merge call.
+      times out. The rerun reads PR `<n>` by number, records the incident, and sends no
+      request. Later reruns keep reporting it.
+    - While the PR read fails, the attempt stays unresolved, and reruns send no request.
 14. **Setup.** `setup` prompts for both keys, re-renders, and says values take effect from
     the default branch.
+16. **One attempt per PR.** Two cases:
+    - Two `approver-ship` processes reach the merge phase together. The stub holds the
+      first merge request until the second has tried its attempt append. The ledger holds
+      one attempt, and the log holds one merge request. The second process's append is
+      rejected; it sends nothing and prints the unresolved-attempt human line.
+    - Ledger replay rejects a second attempt for a PR, a result without an attempt, a
+      second result, and an outcome other than `merged` or `incident`. A ledger of
+      pre-change `ship` records replays unchanged, with the same human-touch count.
 
 ## Invariants
 
@@ -351,7 +377,8 @@ and each scenario asserts the log exactly.
 - Every contents-write token is minted for exactly one push or merge, and used only after
   a guard passes on that token. No other `approver-ship` write can change a ref.
 - No station launches with a profile that lacks the built-in `approver-ship` denies.
-- At most one merge request per PR is unresolved, and an incident is never retried.
+- The approver sends at most one merge request per PR. The ledger admits its attempt
+  atomically before the request, and only a read showing the PR merged resolves it.
 - Attestation never accepts what it cannot prove.
 - `config/command-policy.tsv`'s format is unchanged. Bash 3.2 compatible.
 
@@ -381,7 +408,7 @@ next plan, and the human only merges.
 ```bash
 make check
 make test-one F=lifecycle
-make test-one F=controller S=ship
+make test-one F=controller S=ship,ledger
 make test-one F=hooks
 make test-one F=upgrade
 make test-one F=stations S=launch
@@ -502,30 +529,41 @@ credential is reachable from `approver-ship`, and CI evidence reads use the read
   one candidate is an error.
 - **Phases:** if the tracker journal is `closed`, skip prep, the close-out loop and `finish`,
   and run `ship_lifecycle pre-merge`.
-- **Reconcile:** at startup, find the plan ledger's latest `merge-attempt` without a
-  resolving `merge-result`. Read that PR by number and append the outcome per the
-  approach. An incident or unknown outcome stops the run before any phase. Use
-  `ledger_ship` for both records.
+- **`ledger.pl`:** a `ship` record may carry a `merge` object (Interface). Validation and
+  replay enforce one attempt per PR, at most one result, and a result only after its
+  attempt, so the existing append lock makes the attempt append an atomic reservation.
+  Records without `merge` validate and replay as today, and merge records are not counted
+  as human touches.
+- **Reconcile:** at startup, find the plan's unresolved attempt. Read that PR by number.
+  Append `merged` or `incident` per the approach; otherwise append nothing. An incident
+  stops the run before any phase. An unresolved attempt for the current PR skips the
+  merge and prints the human line. A rejected append re-reads the ledger and reports what
+  it holds. Use `ledger_ship` for every record.
 - **Merge:** when merge is `approver` and `SHIP_BASE` is not the default branch, re-read
   the PR, and refuse unless its base equals `SHIP_BASE`. Then:
   1. mint, and guard with that token;
-  2. append the `merge-attempt` record;
+  2. append the attempt; if the ledger rejects it, send nothing and report the existing
+     attempt;
   3. merge through the REST endpoint with `sha=SHIP_HEAD`;
-  4. whatever the response, reconcile by number and append the `merge-result`.
+  4. whatever the response, read the PR by number, and append a result only if it is
+     merged.
 
-  If the merge was refused, report it and print the human line. If merge is `human` or the
-  base is the default branch, print the human line.
+  A 4xx response is reported with GitHub's reason. Without a result, print the human
+  line. If merge is `human` or the base is the default branch, print the human line.
 - **Docs:** CLAUDE.md, AGENTS.md and their templates; METHODOLOGY.md §1's Human row; a
   CHANGELOG entry; the accepted-risk entry text for close-out.
 
-**Test:** scenarios 10 (merge path), 12 and 13 under the controller `ship` tag.
+**Test:** scenarios 10 (merge path), 12, 13 and 16 under the controller `ship` and
+`ledger` tags.
 
 **DoD:** a stacked plan's PR merges only into its approved base, and reruns are safe at
-every phase. A default-branch PR is never merged by `approver-ship`.
-**Verify:** `make test-one F=controller S=ship`
+every phase. A default-branch PR is never merged by `approver-ship`, and no PR receives a
+second approver merge request.
+**Verify:** `make test-one F=controller S=ship,ledger`
 **Risks:**
-- A timeout can hide a completed merge, possibly into another base; only the by-number
-  reconcile decides, and the ledger record survives a crash between request and result.
+- A timeout can hide a completed merge, possibly into another base. Only a by-number read
+  decides, and the attempt survives a crash between request and result. An attempt that
+  never resolves leaves the merge to the human; that is the fallback, not a failure.
 **Red-first:** none
 **Commit:** `Merge the approved non-default base from approver-ship and resume after close-out`
 
