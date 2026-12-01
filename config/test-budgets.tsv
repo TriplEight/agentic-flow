@@ -8,6 +8,8 @@
 # Ownership tests copy one existing candidate in both layouts and one adopter file in source.
 # On 2026-11-27 the full suites with uninstall apply and undo tests measured 216 source and
 # 138 exported fixture copies.
+# On 2026-12-01 the shipping fixtures for approver-ship measured 148 exported copies,
+# so the exported limit rises to 148 (owner decision, option 1: raise the limit).
 fixtures.fast	33
 fixtures.full	216
-fixtures.exported	138
+fixtures.exported	148
