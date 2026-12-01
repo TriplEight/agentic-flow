@@ -232,10 +232,12 @@ sub validate {
     if (exists($r->{merge})) {
       my $merge=$r->{merge};
       object($merge) && member($merge->{event},qw(attempt result)) &&
-        integer($merge->{pr},1) && identifier($merge->{invocation}) or fail('invalid merge record');
+        integer($merge->{pr},1) && identifier($merge->{invocation}) &&
+        $merge->{invocation} !~ /[[:cntrl:]]/ or fail('invalid merge record');
       if ($merge->{event} eq 'attempt') {
         result_keys($merge,'merge attempt',qw(event pr head base invocation));
-        sha($merge->{head},40) && string($merge->{base},1024) && length($merge->{base}) &&
+        sha($merge->{head},40) && length($merge->{head})==40 &&
+          string($merge->{base},1024) && length($merge->{base}) &&
           $merge->{base} !~ /[[:cntrl:]]/ or fail('invalid merge head/base');
       } else {
         result_keys($merge,'merge result',qw(event pr outcome invocation));

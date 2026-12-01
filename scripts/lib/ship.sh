@@ -288,7 +288,6 @@ ship_pr_list() (
     head -c 16777217
 )
 ship_pr() {
-  local base
   ship_read_token || return $?
   ship_pr_list open > "$HANDOFF_TMP/pr-open" || return 5
   if [ "${SHIP_ACTION:-ship}" = final-approve ]; then
@@ -303,7 +302,8 @@ ship_pr() {
       | .merged=true] as $done |
     ($open | page | map(select(.number as $pr | all($done[]; .number!=$pr)))) + $done |
     if length==0 then null
-    elif length==1 and .[0].isCrossRepository==false and (.[0].headRefOid|test("^[a-f0-9]{40}$")) and
+    elif length==1 and .[0].isCrossRepository==false and
+      (.[0].headRefOid|type=="string" and length==40 and test("^[a-f0-9]{40}$")) and
       (.[0].number|type)=="number" and .[0].number>0 and (.[0].number|floor)==.[0].number and
       (.[0].baseRefName|type)=="string" and (.[0].title|type)=="string" and (.[0].body|type)=="string" and
       .[0].url==("https://github.com/"+$repo+"/pull/"+(.[0].number|tostring)) then
@@ -311,6 +311,10 @@ ship_pr() {
     else error("invalid or ambiguous PR") end' "$HANDOFF_TMP/pr-open" "$HANDOFF_TMP/pr-merged") ||
     { ship_error 'invalid or ambiguous PR listing'; return 3; }
   [ -n "$SHIP_PR" ] || return 3
+  if [ "${1:-}" != defer-base-check ]; then ship_pr_check_base; fi
+}
+ship_pr_check_base() {
+  local base
   [ "$SHIP_PR" != null ] || return 0
   base=$(printf '%s' "$SHIP_PR" | jq -r .baseRefName) || return 3
   if [ "$base" != "$SHIP_BASE" ]; then
@@ -330,13 +334,12 @@ ship_human_merge() {
 }
 ship_read_pr() ( # by number; a branch listing cannot settle a merge attempt
   set -o pipefail
-  ship_read_token || return $?
   ship_read_gh api "repos/$HANDOFF_REPO/pulls/$1" | head -c 262145 |
     jq -Rsec --argjson pr "$1" --arg repo "$HANDOFF_REPO" '
       if utf8bytelength<=262144 then fromjson else error("oversized PR response") end |
       select(.number==$pr and .base.repo.full_name==$repo and
         (.base.ref|type=="string" and length>0 and length<=1024 and (test("[[:cntrl:]]")|not)) and
-        (.head.sha|type=="string" and test("^[a-f0-9]{40}$")) and
+        (.head.sha|type=="string" and length==40 and test("^[a-f0-9]{40}$")) and
         (.state=="open" or .state=="closed") and (.merged|type=="boolean") and
         (.merged==false or .state=="closed")) |
       {head:.head.sha,base:.base.ref,state,merged}'
@@ -374,14 +377,14 @@ ship_merge_record() {
 }
 
 ship_merge_reconcile() {
-  local attempt=$1 pr base head current outcome=merged
+  local attempt=$1 pr observed_pr current outcome=merged
   pr=$(jq -r .pr <<< "$attempt") || return 5
   ship_read_token || return $?
   current=$(ship_read_pr "$pr") && jq -e .merged <<< "$current" >/dev/null || return 0
-  base=$(jq -r .base <<< "$current") && head=$(jq -r .head <<< "$current") || return 5
-  if ! jq -e --arg base "$base" --arg head "$head" '.base==$base and .head==$head' <<< "$attempt" >/dev/null; then
+  if ! jq -e --argjson actual "$current" '.base==$actual.base and .head==$actual.head' <<< "$attempt" >/dev/null; then
     outcome=incident
-    ship_error "PR #$pr was found merged into $base at $head"
+    observed_pr=$(jq -r '"\(.base) at \(.head)"' <<< "$current") || return 5
+    ship_error "PR #$pr was found merged into $observed_pr"
   fi
   if ! ship_merge_record "$pr" result "$outcome"; then
     # A concurrent reader can have recorded the result while this one read GitHub.
@@ -407,7 +410,7 @@ ship_merge_status() { # returned after an attempt is found or reserved
   entry=$(jq -c --argjson pr "$pr" '.[] | select(.attempt.pr==$pr)' <<< "$SHIP_MERGES") || return 5
   [ -n "$entry" ] || { ship_error "no merge reservation found for PR #$pr"; return 5; }
   if jq -e '.result==null' <<< "$entry" >/dev/null; then
-    ship_error "merge attempt for PR #$pr is unresolved"
+    ship_error "merge attempt for PR #$pr is unresolved. Verify its base is $SHIP_BASE before merging."
     ship_human_merge "$pr"
   elif jq -e --arg base "$SHIP_BASE" --arg head "$SHIP_HEAD" \
     '.result.outcome=="merged" and .attempt.base==$base and .attempt.head==$head' <<< "$entry" >/dev/null; then
@@ -419,12 +422,12 @@ ship_merge_status() { # returned after an attempt is found or reserved
 }
 
 ship_approver_merge() {
-  local pr=$1 current base token diagnostic attempt
+  local pr=$1 current observed_base token diagnostic attempt
   ship_read_token || return $?
   current=$(ship_read_pr "$pr") || { ship_error "could not read PR #$pr before merge"; return 5; }
-  base=$(jq -r .base <<< "$current") || return 5
-  if [ "$base" != "$SHIP_BASE" ]; then
-    ship_error "PR #$pr base $base differs from brief base $SHIP_BASE"
+  observed_base=$(jq -r .base <<< "$current") || return 5
+  if [ "$observed_base" != "$SHIP_BASE" ]; then
+    ship_error "PR #$pr base $observed_base differs from brief base $SHIP_BASE"
     return 3
   fi
   if ! jq -e --arg head "$SHIP_HEAD" '.head==$head' <<< "$current" >/dev/null; then
@@ -652,8 +655,9 @@ ship_tracker_phase() (
   local tracking HANDOFF_TOKEN
   case "$SHIP_DOC" in docs/done/*) ;; *) printf 'active\n'; return 0 ;; esac
   tracking=$(sed -n 's/^- \*\*Tracking issue:\*\* url=//p' "$SHIP_DOC")
+  case "$tracking" in "https://github.com/$HANDOFF_REPO/issues/"*) ;; *) return 3 ;; esac
   tracking=${tracking#"https://github.com/$HANDOFF_REPO/issues/"}
-  [[ "$tracking" =~ ^[1-9][0-9]{0,8}$ ]] || return 3
+  [[ "$tracking" =~ ^[1-9][0-9]{0,9}$ ]] || return 3
   ship_read_token || return $?
   HANDOFF_TOKEN=${SHIP_READ_TOKEN:-}
   handoff_read "$tracking" || return $?
@@ -667,8 +671,10 @@ ship_tracker_phase() (
 
 ship_pre_merge() {
   local phase=$1 pr rc ref count=0
-  [ "$SHIP_PR" != null ] && jq -e --arg head "$SHIP_HEAD" '.headRefOid==$head' <<< "$SHIP_PR" >/dev/null ||
-    { ship_error "no PR for the verified head $SHIP_HEAD"; return 3; }
+  if [ "$SHIP_PR" = null ] || ! jq -e --arg head "$SHIP_HEAD" '.headRefOid==$head' <<< "$SHIP_PR" >/dev/null; then
+    ship_error "no PR for the verified head $SHIP_HEAD"
+    return 3
+  fi
   pr=$(jq -r .number <<< "$SHIP_PR") || return 5
   case "$phase" in repair:*)
     (
@@ -805,7 +811,7 @@ ship_dispatch() (
     if [ "$check_guard" = false ]; then ledger_init "$SHIP_ROOT" || return 5; fi
     ship_approver_start "$check_guard" || return $?
     [ "$check_guard" = false ] || return 0
-    ship_pr || return $?
+    ship_pr defer-base-check || return $?
     if [ "$SHIP_PR" != null ]; then
       pr=$(jq -r .number <<< "$SHIP_PR") || return 5
       if jq -e --argjson pr "$pr" 'any(.[]; .attempt.pr==$pr)' <<< "$SHIP_MERGES" >/dev/null; then
@@ -818,6 +824,7 @@ ship_dispatch() (
         if length>1 then error("ambiguous merge records") else .[0].attempt.pr // empty end' <<< "$SHIP_MERGES") || return 5
       if [ -n "$pr" ]; then ship_merge_status "$pr"; return $?; fi
     fi
+    ship_pr_check_base || return $?
     ship_approver_authority || return $?
     if [ "$SHIP_PUSH_AUTHORITY" = human ] && { [ "$SHIP_PR" = null ] || ! ship_remote_at_head; }; then
       ship_human_push_required; return $?

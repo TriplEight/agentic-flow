@@ -1127,7 +1127,8 @@ GIT
           success) printf '%s\n' "$base" > "$fixture/landed" ;;
           retarget) printf 'phase-y\n' > "$fixture/landed" ;;
           refused) printf 'gh: Merge conflict (HTTP 405)\n' >&2; return 1 ;;
-          timeout) touch "$fixture/unreadable"; return 124 ;;
+          timeout) printf 'phase-y\n' > "$fixture/landed"; touch "$fixture/unreadable"; return 124 ;;
+          accepted) printf '%s\n' "$base" > "$fixture/landed"; touch "$fixture/unreadable"; return 124 ;;
           processing) return 124 ;;
           race)
             touch "$fixture/request-sent"; wait_marker reservation-lost || return $?
@@ -1279,7 +1280,7 @@ GIT
     grep -Fq 'required App identity is unavailable: approver' "$fixture/out" ||
     fail "tracker close with missing App used an ambient login: $(cat "$fixture/out")"
 
-  base=phase-x
+  base='phase-x'
   sed '/^branch: feature$/a\
 base: phase-x
 ' "$doc" > "$fixture/stacked-doc"
@@ -1330,7 +1331,7 @@ base: phase-x
     fail 'closed tracker with pending projection did not resume'
 
   reset_stacked_ship
-  lookup=phase-y
+  lookup='phase-y'
   run_approver_ship
   [ "$rc" = 3 ] && [ "$(cat "$fixture/mutations")" = close ] &&
     grep -Fq 'PR #3 base phase-y differs from brief base phase-x' "$fixture/out" ||
@@ -1349,7 +1350,7 @@ base: phase-x
   [ "$rc" = 0 ] && [ ! -s "$fixture/mutations" ] && grep -Fq 'PR #3 merged into phase-x' "$fixture/out" ||
     fail 'matching merged PR without a ledger reservation did not report completion'
 
-  for merge_mode in retarget refused processing timeout; do
+  for merge_mode in retarget refused processing accepted timeout; do
     local scenario=$merge_mode
     reset_stacked_ship
     merge_mode=$scenario
@@ -1358,17 +1359,27 @@ base: phase-x
       fail "wrong mutation log for $merge_mode"
     if [ "$merge_mode" = retarget ]; then
       check_merge_ledger 2 incident
-      [ "$rc" = 1 ] && grep -Fq 'was found merged into phase-y' "$fixture/out" ||
+      [ "$rc" = 1 ] && grep -Fq 'was found merged into phase-y' "$fixture/out" &&
+        ! grep -Fq 'PR #3 merged into' "$fixture/out" ||
         fail 'retarget during merge did not report an incident'
     else
       check_merge_ledger 1
       [ "$rc" = 0 ] && grep -Fq 'Human merge:' "$fixture/out" || fail "missing human fallback for $merge_mode"
       if [ "$merge_mode" = refused ]; then grep -Fq 'Merge conflict (HTTP 405)' "$fixture/out" || fail 'missing GitHub merge refusal'; fi
-      run_approver_ship
-      check_merge_ledger 1
-      [ "$rc" = 0 ] && grep -Fq 'Human merge:' "$fixture/out" || fail "missing rerun fallback for $merge_mode"
+      if [ "$merge_mode" = accepted ]; then
+        rm "$fixture/unreadable"
+      else
+        if [ "$merge_mode" = processing ]; then
+          lookup='phase-y'
+          jq '.[0].baseRefName="phase-y"' "$fixture/pr" > "$fixture/retargeted-pr"
+          mv "$fixture/retargeted-pr" "$fixture/pr"
+        fi
+        run_approver_ship
+        check_merge_ledger 1
+        [ "$rc" = 0 ] && grep -Fq 'Human merge:' "$fixture/out" || fail "missing rerun fallback for $merge_mode"
+      fi
       case "$merge_mode" in
-        timeout) printf 'phase-y\n' > "$fixture/landed"; rm "$fixture/unreadable" ;;
+        timeout) rm "$fixture/unreadable" ;;
         processing) printf 'phase-x\n' > "$fixture/landed" ;;
       esac
     fi
@@ -1385,10 +1396,10 @@ base: phase-x
         run_approver_ship
         [ "$rc" = 1 ] && [ ! -s "$fixture/calls" ] && grep -Fq 'merge incident for PR #3' "$fixture/out" ||
           fail 'recorded incident disappeared on rerun' ;;
-      processing)
+      accepted|processing)
         check_merge_ledger 2 merged
         [ "$rc" = 0 ] && grep -Fq 'PR #3 merged into phase-x' "$fixture/out" ||
-          fail 'open after timeout resolved before GitHub reported merged' ;;
+          fail "approved-base merge after $merge_mode did not resolve on rerun" ;;
       refused) check_merge_ledger 1 ;;
     esac
     [ "$(paste -sd '|' "$fixture/mutations")" = 'close|merge' ] || fail "retried merge after $merge_mode"
@@ -3512,10 +3523,11 @@ PREFIXES
   local merge_attempt='{"event":"attempt","pr":3,"head":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","base":"phase-x","invocation":"first"}'
   local merge_result='{"event":"result","pr":3,"outcome":"merged","invocation":"second"}'
   local malformed_merge
-  for malformed_merge in duplicate-attempt missing-attempt duplicate-result invalid-outcome; do
+  for malformed_merge in duplicate-attempt missing-attempt duplicate-result invalid-outcome invalid-head; do
     jq -nc --arg test "$malformed_merge" --argjson attempt "$merge_attempt" --argjson result "$merge_result" '
       def record($id; $merge): {v:1,kind:"ship",plan:"merge-replay",ship:$id,at:580,merge:$merge};
       if $test=="missing-attempt" then record("result"; $result)
+      elif $test=="invalid-head" then record("attempt"; $attempt|.head+="\n")
       else record("attempt"; $attempt),
         (if $test=="duplicate-attempt" then record("another-attempt"; $attempt)
         elif $test=="invalid-outcome" then record("result"; $result|.outcome="retry")

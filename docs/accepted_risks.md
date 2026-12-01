@@ -9,6 +9,36 @@ direction changes. Use `docs/templates/accepted-risk-entry.md` to add a new bloc
 
 <!-- Append accepted-risk / declined-feature blocks below, newest first. -->
 
+<a id="approver-shipping"></a>
+## Approver-driven shipping
+
+**Status:** Accepted risk
+**Decision date:** 2026-12-01
+**Decided by:** Human owner, when approving the approver-driven shipping brief
+**Tracking:** [#245](https://github.com/wabkebab/agentic-flow/issues/245)
+
+### Finding
+
+The command runs credential-bearing code from the plan checkout. The approver App's
+Contents write permission also permits writes to other branches, tags, and releases. A
+repository writer can retarget a PR between the last base read and GitHub's merge. Worktrees
+in one clone share the merge reservation, so two independent clones can each send a request.
+Interactive Codex and OpenCode sessions started before a policy re-render retain their
+loaded policy until restarted.
+
+### Mitigation
+
+The command reads authority from the server's default branch and requires an effective
+default-branch update restriction that the mutating token cannot bypass. It binds the merge
+to the approved head and checks the result by PR number. A merge into another base or with
+another head is recorded as an incident and stops future runs. Station launch checks the
+loaded policy, and station adapters deny direct GitHub mutations.
+
+### Revisit if
+
+Revisit when shipping runs routinely from multiple independent clones or GitHub supports
+binding a merge request to the approved base.
+
 <a id="publication-scan-findings"></a>
 ## s-10 — Reviewed publication scan findings
 

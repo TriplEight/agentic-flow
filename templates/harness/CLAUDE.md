@@ -22,7 +22,7 @@
 - **Execute — Codex.** Implements steps and commits with `git-codex`. See `AGENTS.md`.
 - **Review — OpenCode.** Reviews each step against the brief; see `review-execution`.
 - **Own / merge / deploy — the human.** Approves the plan, runs `agentic-flow run`,
-  answers andon, runs `agentic-flow ship`, and merges. Use supervised `run --once`
+  answers andon, controls shipping permissions, and merges default-branch PRs. Use supervised `run --once`
   until the unattended entry gate is satisfied (see `ADOPTION.md`).
 
 **Exactly one role reviews.** An opt-out reassigns the review; it never leaves it to both.
@@ -39,8 +39,12 @@ and the next action, or add `--watch` to follow the plan in a terminal. States l
 `METHODOLOGY.md` §6.
 The `Shipping permissions` section in setup controls the local `approver-ship` deny in
 Claude's project settings. Either key set to `approver` lifts that deny for the interactive
-planner. Approver shipping takes its authority from the default branch. The human runs
-`ship`, and both commands stay denied in controller stations.
+planner. Approver shipping takes its authority from the default branch. When authorized,
+the planner runs `approver-ship <doc>` to ship with the approver App. It resumes at the
+pre-merge gate after tracker close and can merge into the approved non-default base if
+`ship.merge=approver`. It reports a human merge when required by policy or when the merge
+attempt is unresolved. A recorded merge incident blocks reruns. The human runs `ship`, and
+both commands stay denied in controller stations.
 Before the first push, run `close-out prep <doc>`
 and commit the staged close-out. The human runs `ship <doc> --wait-review` to push once
 and open the PR.

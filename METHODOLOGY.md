@@ -28,7 +28,7 @@
 | **Plan / Close-out** | Claude | Analysis and implementation briefs, GitHub issues, then Tracker/Status updates, document move, and closing the tracking or Standard work issue after review. Can push plan branches when authorized. Commits with `git-claude`. |
 | **Execute** | Codex | Code that satisfies the issues generated from a plan, one logical commit per step, each recorded as a comment on its step issue. Commits with `git-codex`. |
 | **Review** | OpenCode | Reviews each completed step against the brief, returns findings or records approval; closes Strict sub-issues and relabels Standard work issues for close-out. Commits any review-note changes with `git-opencode`. |
-| **Own / merge / deploy** | Human | Approves plans, merges default-branch PRs, and controls shipping permissions and releases. |
+| **Own / merge / deploy** | Human | Approves plans, merges default-branch PRs and any PR awaiting human merge, and controls shipping permissions and releases. |
 
 **Review is a separate role on purpose.** The value is independence: the agent that wrote the
 code is not the agent that judges it. Claude may still run `/code-review` (§8) as a *second*
@@ -451,8 +451,12 @@ command reads shipping permissions from the server's default branch. With
 the exact token used for the HTTPS push. With `ship.push=human`, the remote branch
 must already have the exact local head and an open PR. CI and lifecycle evidence use
 the App's read token. PR metadata writes and tracker close-out use its approver token.
-The command reports when human merge is ready. Use `--check-guard` to verify the
-effective default-branch rule and Actions read access without making a write.
+With `ship.merge=approver`, the command checks the PR's approved non-default base again
+and guards the token before requesting the merge. The local ledger reserves one request
+per PR and reconciles the result by PR number. A rerun after tracker close starts at the
+pre-merge gate. An unresolved attempt leaves the merge to the human. A merge to a different
+base or with a different head is reported as an incident on every rerun. Use `--check-guard`
+to verify the effective default-branch rule and Actions read access without making a write.
 
 ---
 
