@@ -1307,7 +1307,13 @@ while [ "$#" -gt 0 ]; do
   case "$1" in --data-binary) request=$2; shift ;; esac
   shift
 done
-printf '%s' "$request" | jq -e '.repositories == ["repo"] and .permissions == {issues:"write",pull_requests:"write",contents:"read",metadata:"read"}' >/dev/null
+case "${IDENTITY_SCOPE:-}" in
+  ship-read) expected='{"issues":"read","pull_requests":"read","contents":"read","metadata":"read","actions":"read"}' ;;
+  contents-write) expected='{"issues":"write","pull_requests":"write","contents":"write","metadata":"read"}' ;;
+  '') expected='{"issues":"write","pull_requests":"write","contents":"read","metadata":"read"}' ;;
+  *) exit 99 ;;
+esac
+printf '%s' "$request" | jq -e --argjson expected "$expected" '.repositories == ["repo"] and .permissions == $expected' >/dev/null
 base64url_decode() { local v=$1; while [ "$((${#v} % 4))" -ne 0 ]; do v="${v}="; done; printf '%s' "$v" | tr '_-' '/+' | openssl base64 -d -A; }
 payload=${jwt#*.}; payload=${payload%%.*}
 claims=$(base64url_decode "$payload")
@@ -1317,12 +1323,12 @@ case "${IDENTITY_CASE:-}" in
   mint-failure) exit 22 ;;
   timeout) exit 28 ;;
   malformed) printf 'not-json'; exit 0 ;;
-  broad) permission=write ;;
-  *) permission=read ;;
 esac
-jq -n --arg contents "$permission" --arg value 'fixture-installation-value' --arg mode "${IDENTITY_CASE:-}" '
-  {token:$value,expires_at:"2099-01-01T00:00:00Z",permissions:{issues:"write",pull_requests:"write",contents:$contents,metadata:"read"},repositories:[{full_name:"owner/repo"}]} |
+jq -n --argjson permissions "$expected" --arg value 'fixture-installation-value' --arg mode "${IDENTITY_CASE:-}" '
+  {token:$value,expires_at:"2099-01-01T00:00:00Z",permissions:$permissions,repositories:[{full_name:"owner/repo"}]} |
   if $mode == "wrong-repo" then .repositories[0].full_name="owner/other"
+  elif $mode == "broad" then .permissions.contents="write"
+  elif $mode == "narrow" then .permissions.contents="read"
   elif $mode == "extra-permission" then .permissions.administration="write"
   elif $mode == "expired" then .expires_at="2000-01-01T00:00:00Z"
   elif $mode == "missing-token" then del(.token) else . end'
@@ -1388,6 +1394,28 @@ mv "$IDENTITY_CONFIG" "$IDENTITY_FIX/config-invalid"
 identity_fails 6 executor
 cp "$IDENTITY_FIX/config-valid" "$IDENTITY_CONFIG"
 printf 'reviewer\treview-app[bot]\t123\t456\ttest key\napprover\tplan-app[bot]\t123\t456\ttest key\n' >> "$IDENTITY_CONFIG"
+(
+  . "$ROOT/scripts/lib/identity.sh"
+  identity_scope_token() {
+    # shellcheck disable=SC2097,SC2098 # Pass the fixture directory to the subprocess.
+    PATH="$IDENTITY_FIX/bin:$PATH" XDG_CONFIG_HOME="$IDENTITY_FIX/config" IDENTITY_FIX="$IDENTITY_FIX" \
+      identity_token "$IDENTITY_FIX/project" "$@"
+  }
+  for scope in ship-read contents-write; do
+    IDENTITY_SCOPE=$scope identity_scope_token approver --check "--$scope" > "$TMP/identity.out" ||
+      fail "approver $scope did not mint with the exact scope"
+    [ ! -s "$TMP/identity.out" ] || fail "approver $scope check printed a token"
+    status=0
+    IDENTITY_SCOPE=$scope identity_scope_token reviewer "--$scope" >/dev/null || status=$?
+    [ "$status" = 2 ] || fail "reviewer can request $scope"
+    status=0
+    IDENTITY_SCOPE=$scope IDENTITY_CASE=extra-permission identity_scope_token approver "--$scope" >/dev/null 2>&1 || status=$?
+    [ "$status" = 5 ] || fail "approver $scope accepted an extra permission"
+  done
+  status=0
+  IDENTITY_SCOPE=contents-write IDENTITY_CASE=narrow identity_scope_token approver --contents-write >/dev/null 2>&1 || status=$?
+  [ "$status" = 5 ] || fail 'approver contents-write accepted a read-only contents token'
+) || fail 'approver shipping token scopes failed verification'
 identity_doctor() {
   # shellcheck disable=SC2097,SC2098 # Pass fixture state to the child.
   PATH="$IDENTITY_FIX/bin:$PATH" XDG_CONFIG_HOME="$IDENTITY_FIX/config" IDENTITY_FIX="$IDENTITY_FIX" \
@@ -2517,7 +2545,7 @@ printf 'packet_words:801\n' > "$MEASURE_FIX/events/full.events"
 :
 
 config_contract_tests() (
-  local fixture="$TMP/config-contract" cli="$ROOT/scripts/agentic-flow" project operator key message rev bytes
+  local fixture="$TMP/config-contract" cli="$ROOT/scripts/agentic-flow" project operator key message rev bytes key_count
   mkdir -p "$fixture/project/config" "$fixture/home"
   export HOME="$fixture/home" XDG_CONFIG_HOME="$fixture/operator"
   unset CI AGENTIC_FLOW_PACKET_WORD_LIMIT AGENTIC_FLOW_CONTROLLER_TURN_CAP AGENTIC_FLOW_BUDGET_WALL_SCALE
@@ -2529,6 +2557,7 @@ config_contract_tests() (
   git init -q
   git remote add origin git@github.com:owner/config-fixture.git
   ln "$ROOT/config/config-keys.tsv" config/config-keys.tsv
+  key_count=$(awk 'END {print NR-1}' config/config-keys.tsv)
   project="$(pwd -P)/.agentic-flow/config"
   operator="$XDG_CONFIG_HOME/agentic-flow/config/owner/config-fixture.conf"
 
@@ -2572,7 +2601,7 @@ config_contract_tests() (
   config_expect 2 init
   cmp -s "$project" "$fixture/template" || fail 'config init overwrote the project file'
   env -i PATH="$PATH" "$cli" config list --json > "$fixture/out"
-  jq -e 'length==9 and all(.[];.source=="default")' "$fixture/out" >/dev/null ||
+  jq -e --argjson count "$key_count" 'length==$count and all(.[];.source=="default")' "$fixture/out" >/dev/null ||
     fail 'config did not load defaults without HOME'
 
   # A linked observer keeps the old bytes after the new file is published.
@@ -2629,7 +2658,8 @@ config_contract_tests() (
   for key in packet.word_limit review.max_bounces; do
     [ "$(grep -Ec "^(#)?$key=" "$project")" -eq 1 ] || fail 'config init --missing duplicated a listed key'
   done
-  [ "$(grep -Ec '^#?[a-z][a-z_.-]*=' "$project")" -eq 9 ] || fail 'config init --missing omitted keys'
+  [ "$(grep -Ec '^#?[a-z][a-z_.-]*=' "$project")" -eq "$key_count" ] ||
+    fail 'config init --missing omitted keys'
 
   git add .agentic-flow/config
   git -c user.name=Fixture -c user.email=fixture@example.invalid -c commit.gpgsign=false commit -qm 'Config fixture'

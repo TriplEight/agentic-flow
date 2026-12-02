@@ -364,9 +364,10 @@ c6_tests() (
   }
   brief_approval() { printf 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\towner\n'; }
   close_out_cmd() { printf '%s\n' "$*" >> "$fixture/actions"; }
+  ship_tracker_phase() { printf 'active\n'; }
   handoff_gh() {
     case "$1 $2" in
-      'pr list') printf '[%s]\n' "$pr" ;;
+      'pr list') if [ "$8" = merged ]; then printf '[]\n'; else printf '[%s]\n' "$pr"; fi ;;
       *) return 99 ;; esac
   }
   andon_desktop() { :; }
@@ -618,12 +619,16 @@ CLOSER
       command git "$@"
     fi
   }
-  local remote_response=branch gate_result=pass
+  local remote_response=branch gate_result=pass test_result=pass
   local record="$fixture/.git/agentic-flow/gate/shipping-fixture.json"
+  handoff_read() {
+    [ "$1" = 1 ] || return 99
+    JOURNAL_TOPOLOGY=work-standard HANDOFF_REPLAY='{"state":"closing"}'
+  }
   handoff_gh() {
     case "$1 $2" in
       'pr list')
-        if [ -f "$stored/pr" ]; then cat "$stored/pr"; else printf '[]\n'; fi ;;
+        if [ "$8" = open ] && [ -f "$stored/pr" ]; then cat "$stored/pr"; else printf '[]\n'; fi ;;
       'pr create')
         printf 'create\n' >> "$stored/actions"
         [ "$SHIP_TEST_MODE" != create-fail ] || return 1
@@ -657,6 +662,7 @@ CLOSER
     shift 2
     case "$#:$*" in
       '2:-q ship-gate') printf 'probe\n' >> "$stored/probe"; return 1 ;;
+      '1:test') printf 'test\n' >> "$stored/tests"; [ "$test_result" = pass ] ;;
       '1:ship-gate')
         printf 'gate\n' >> "$stored/actions"
         if [ "${SHIP_FORCE_GATE:-false}" = true ] && [ -e "$record" ]; then
@@ -685,7 +691,7 @@ CLOSER
   close_out_cmd prep "$source" --dry-run > "$stored/out" || fail 'close-out prep failed in a linked worktree'
   grep -Fq "Would move $source to $dest" "$stored/out" && [ -z "$(git status --porcelain)" ] ||
     fail 'close-out dry run changed or omitted the worktree paths'
-  for mode in dirty prep-stray commit-fail commit-noop manual create-fail ci-fail happy; do
+  for mode in dirty prep-stray commit-fail commit-noop manual create-fail ci-fail automatic happy; do
     command git reset --hard "$tip" >/dev/null
     rm -f "$stored/pr" "$stored/remote-head" "$stored/pr-body" "$record"
     : > "$stored/actions"
@@ -696,6 +702,8 @@ CLOSER
     esac
     if [ "$mode" = manual ]; then
       AGENTIC_CLOSER_COMMIT='' ship_cmd ship "$source" > "$stored/out" 2>&1 || rc=$?
+    elif [ "$mode" = automatic ]; then
+      ship_cmd ship "$source" > "$stored/out" 2>&1 || rc=$?
     else
       ship_cmd ship "$source" --wait-review > "$stored/out" 2>&1 || rc=$?
     fi
@@ -722,6 +730,11 @@ CLOSER
         ship_cmd ship "$source" > "$stored/out" 2>&1 || fail 'ship could not retry PR creation' ;;
       ci-fail)
         [ "$rc" = 1 ] && [ "$(paste -sd '|' "$stored/actions")" = 'prep|commit|gate|push|update|create' ] || fail 'failed CI advanced close-out' ;;
+      automatic)
+        [ "$rc" = 0 ] || fail "shipping with attested evidence failed: $(cat "$stored/out")"
+        [ "$(paste -sd '|' "$stored/actions")" = 'prep|commit|gate|push|update|create|close-out|finish|pre-merge' ] ||
+          fail 'attested shipping did not close the tracker and check pre-merge on the first pass'
+        if grep -Fq 'final-head approval needed' "$stored/out"; then fail 'attested shipping waited for a reviewer'; fi ;;
       happy)
         [ "$rc" = 0 ] || fail "single-push shipping failed: $(cat "$stored/out")"
         grep -q '^prep$' "$stored/actions" || fail 'ship skipped prep'
@@ -733,7 +746,7 @@ CLOSER
         grep -qF -- '[Tracking issue](https://github.com/owner/repo/issues/1)' "$stored/pr-body" || fail 'PR did not link to the tracker'
         grep -qFx -- '## Feature — Single push' "$stored/pr-body" || fail 'PR did not show the approved title' ;;
     esac
-    case "$mode" in manual|create-fail|ci-fail|happy)
+    case "$mode" in manual|create-fail|ci-fail|automatic|happy)
       [ "$(grep -c '^update$' "$stored/actions")" = 1 ] || fail 'close-out updated the remote more than once'
       [ "$(grep -c '^push$' "$stored/actions")" = 1 ] || fail 'close-out attempted more than one push' ;;
     esac
@@ -741,7 +754,7 @@ CLOSER
   ready=true
   retry_ship() {
     : > "$stored/actions"; : > "$stored/notify"; : > "$stored/api"; : > "$stored/ci"
-    : > "$stored/probe"
+    : > "$stored/probe"; : > "$stored/tests"
     ship_cmd ship "$source" --wait-review "$@" > "$stored/out" 2>&1
   }
   check_ship_retry() {
@@ -749,6 +762,7 @@ CLOSER
     [ "$(awk '/^gate$/ {n++} END {print n+0}' "$stored/actions")" = "$gated" ] \
       || fail "ship retry gate count differs: $(cat "$stored/out")"
     [ "$(grep -c '^probe$' "$stored/probe")" = "$gated" ] || fail 'ship retry gate probe count differs'
+    [ "$(grep -c '^test$' "$stored/tests")" = "$gated" ] || fail 'ship retry make test count differs'
     [ "$(awk '/^push$/ {n++} END {print n+0}' "$stored/actions")" = "$pushed" ] \
       || fail "ship retry push count differs: $(cat "$stored/out")"
     [ "$(grep -c '^pushing — touch your key now$' "$stored/out")" = "$pushed" ] &&
@@ -792,7 +806,10 @@ CLOSER
   check_ship_retry 0 0
 
   # CI/PR visibility is doubled for the new heads used in cache-key checks.
-  ship_wait_visibility() { return 0; }
+  ship_wait_visibility() {
+    ship_pr || return $?
+    SHIP_PR=$(jq -c --arg head "$SHIP_HEAD" '.headRefOid=$head' <<< "$SHIP_PR")
+  }
   command git commit --allow-empty -qm 'same tree'
   retry_ship || { cat "$stored/out" >&2; fail 'ship failed when only the commit changed'; }
   check_ship_retry 0 1
@@ -820,6 +837,15 @@ CLOSER
     [ ! -e "$record" ] && [ ! -s "$stored/ci" ] || fail 'failed forced gate left evidence or proceeded'
   gate_result=pass
   retry_ship || fail 'ordinary ship did not retry a failed forced gate'
+  check_ship_retry 1 0
+
+  # A failing make test stops ship before ship-gate, CI and the push, and leaves no gate record.
+  rc=0; test_result=fail
+  retry_ship --force-gate || rc=$?
+  [ "$rc" = 1 ] && [ ! -s "$stored/actions" ] && [ "$(grep -c '^test$' "$stored/tests")" = 1 ] &&
+    [ ! -e "$record" ] && [ ! -s "$stored/ci" ] || fail 'failed make test did not stop ship before the gate and push'
+  test_result=pass
+  retry_ship || fail 'ordinary ship did not retry after a failed make test'
   check_ship_retry 1 0
 
   # Reuse the approved close-out and compare adoption with the body from creation.
@@ -929,6 +955,486 @@ c6_visibility_tests() (
   [ "$rc" = 1 ] && [ "$now" = 15 ] || fail 'ship did not honor a custom CI wait bound'
 )
 c6_visibility_tests || fail 'shipping visibility regressions failed'
+
+approver_ship_tests() (
+  . "$ROOT/scripts/lib/ship.sh"
+  local fixture="$TMP/approver-ship" doc=docs/done/plan.md defect phase rc head
+  local default rules ruleset no_actions late_refusal base=main lookup=main merge_mode race_role=''
+  mkdir -p "$fixture/bin" "$fixture/real-bin" "$fixture/project/docs/done" "$fixture/project/config" "$fixture/project/scripts"
+  cd "$fixture/project" || return 1
+  git init -qb feature
+  git config user.name Fixture
+  git config user.email fixture@example.invalid
+  git config commit.gpgsign false
+  git remote add origin git@github.com:owner/repo.git
+  git config url.https://elsewhere.invalid/.insteadOf https://github.com/
+  git config credential.helper fixture-ambient
+  git config http.extraHeader 'X-Ambient: test'
+  printf '%s\n' version=1 workflow=.github/workflows/ci.yml identity-mode=distinct-account \
+    executor=exec reviewer=review 'approver=plan-app[bot]' owner=owner > .agentic-flow-review-policy
+  ln "$ROOT/config/workflow.tsv" "$ROOT/config/config-keys.tsv" config/
+  mkdir -p .agentic-flow
+  printf '%s\n' ship.push=approver ship.merge=approver > .agentic-flow/config
+  cat > "$doc" <<'PLAN'
+# Feature — Approver ship
+# Part B — Implementation brief
+```agentic-flow-plan
+id: approver-fixture
+profile: standard
+branch: feature
+steps: alpha
+```
+## Alpha — Ship
+**DoD:** ship finishes
+**Verify:** make check
+**Risks:** stale head
+**Red-first:** none
+## Status / Implementation status
+- **Approval:** status=approved; by=owner; at=2026-01-01; rev=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+- **Tracking issue:** url=https://github.com/owner/repo/issues/1
+PLAN
+  export XDG_CONFIG_HOME="$fixture/operator" APPROVER_TEST_STATE="$fixture"
+  export GH_TOKEN=fixture-ambient GITHUB_TOKEN=fixture-ambient GH_HOST=elsewhere.invalid
+  local identity="$XDG_CONFIG_HOME/agentic-flow/identities/owner/repo.tsv"
+  mkdir -p "$(dirname "$identity")"
+  cat > scripts/lifecycle-status.sh <<'LIFECYCLE'
+#!/usr/bin/env bash
+set -eu
+case "$GH_TOKEN" in fixture-read-*) ;; *) exit 99 ;; esac
+[ "$AGENTIC_REQUIRE_IDENTITY" = approver ] && [ "$GH_HOST" = github.com ] || exit 99
+printf 'lifecycle %s %s\n' "$4" "${GH_TOKEN#fixture-}" >> "$APPROVER_TEST_STATE/calls"
+if [ -f "$APPROVER_TEST_STATE/remove-identity" ]; then
+  rm -f "$XDG_CONFIG_HOME/agentic-flow/identities/owner/repo.tsv"
+fi
+printf 'READY fixture\n'
+LIFECYCLE
+  chmod +x scripts/lifecycle-status.sh
+  git add -- "$doc" config/workflow.tsv config/config-keys.tsv .agentic-flow-review-policy .agentic-flow/config scripts/lifecycle-status.sh
+  git commit -qm fixture
+  head=$(git rev-parse HEAD)
+  printf '%s\n' "$head" > "$fixture/head"
+  ln -s "$(type -P git)" "$fixture/real-bin/git"
+  cat > "$fixture/bin/git" <<'GIT'
+#!/usr/bin/env bash
+set -euo pipefail
+bin=${BASH_SOURCE[0]%/*}
+state=$bin/..
+real=$state/real-bin/git
+if [ "${8:-}" != push ]; then exec "$real" "$@"; fi
+[ "$#" = 11 ] && [ "$2 $3" = '-c credential.helper=' ] &&
+  [ "${10}" = https://github.com/owner/repo.git ] &&
+  [ "${11}" = "$(cat "$state/head"):refs/heads/feature" ] &&
+  [ "$GIT_TERMINAL_PROMPT" = 0 ] && [ "$HOME" = "${GIT_ASKPASS%/*}" ] &&
+  [ -z "${GH_TOKEN:-}" ] && [ -z "${GITHUB_TOKEN:-}" ]
+cfg=$("$real" "${@:1:7}" config --list)
+case "$cfg" in *ambient*|*elsewhere*) exit 92 ;; esac
+if "$GIT_ASKPASS" "Password for 'https://x-access-token@elsewhere.invalid': "; then exit 93; fi
+credentials=$(printf 'protocol=https\nhost=github.com\n\n' | "$real" "${@:1:7}" credential fill)
+value=$(printf '%s\n' "$credentials" | sed -n 's/^password=//p')
+case "$value" in fixture-write-*) ;; *) exit 94 ;; esac
+case "$* $cfg" in *"$value"*) exit 95 ;; esac
+if grep -RFq -- "$value" "${GIT_ASKPASS%/*}"; then exit 96; fi
+printf 'push %s\n' "${value#fixture-}" >> "$state/calls"
+printf 'push\n' >> "$state/mutations"
+cp "$state/head" "$state/remote"
+GIT
+  chmod +x "$fixture/bin/git"
+  export PATH="$fixture/bin:$PATH"
+  identity_token() {
+    local kind counter
+    identity_load "$1" "$2" || return $?
+    case "${3:-}" in --ship-read) kind='read' ;; --contents-write) kind='write' ;; '') kind=meta ;; *) return 99 ;; esac
+    counter=$(grep -c "^mint $kind-" "$fixture/calls") || true
+    counter=$((counter+1))
+    printf 'mint %s-%s\n' "$kind" "$counter" >> "$fixture/calls"
+    printf 'fixture-%s-%s\n' "$kind" "$counter"
+  }
+  approver_fixture_pr() {
+    jq -nc --arg head "$head" --arg base "$base" --arg body "${1-Body}" \
+      '[{number:3,url:"https://github.com/owner/repo/pull/3",headRefOid:$head,baseRefName:$base,isCrossRepository:false,title:"Approver ship",body:$body}]' > "$fixture/pr"
+  }
+  tracker_state() {
+    local token=${HANDOFF_TOKEN#fixture-}
+    [[ "$token" = read-* || "$token" = meta-* ]] && [ "$1" = 1 ] || return 92
+    printf 'tracker %s\n' "$token" >> "$fixture/calls"
+    JOURNAL_TOPOLOGY=work-standard HANDOFF_REPLAY='{"state":"closing"}' HANDOFF_ISSUE='{"state":"OPEN"}'
+    if [ -f "$fixture/closed" ]; then HANDOFF_REPLAY='{"state":"closed"}'; fi
+    if [ -f "$fixture/tracker-projected" ]; then HANDOFF_ISSUE='{"state":"CLOSED"}'; fi
+  }
+  handoff_read() { tracker_state "$@"; }
+  handoff_project() {
+    [[ "$HANDOFF_TOKEN" = fixture-meta-* ]] && [ "$1" = 1 ] || return 92
+    handoff_gh issue close 1
+  }
+  wait_marker() {
+    local n
+    for ((n=0; n<200; n++)); do
+      [ ! -f "$fixture/$1" ] || return 0
+      sleep 0.05
+    done
+    return 99
+  }
+  review_bounded() {
+    [ "$1" = gh ] || return 99; shift
+    if [ "$1 $2" = 'api user' ]; then printf 'ambient\n' >> "$fixture/calls"; return 91; fi
+    local token=${GH_TOKEN#fixture-}
+    [ "$GH_HOST" = github.com ] && [ "$AGENTIC_REQUIRE_IDENTITY" = approver ] || return 93
+    case "$1 $2" in
+      'api repos/owner/repo')
+        [[ "$token" = read-* || "$token" = write-* ]] || return 92
+        jq -nc --arg branch "$default" '{default_branch:$branch}' ;;
+      "api repos/owner/repo/contents/.agentic-flow/config?ref=refs%2Fheads%2F$default")
+        [[ "$token" = read-* ]] || return 92
+        printf 'authority %s\n' "$token" >> "$fixture/calls"
+        [ -f "$fixture/authority" ] || return 1
+        jq -nc --rawfile config "$fixture/authority" '{type:"file",encoding:"base64",size:($config|utf8bytelength),content:($config|@base64)}' ;;
+      'api repos/owner/repo/rules/branches/main')
+        [[ "$token" = write-* ]] || return 92
+        printf 'rules %s\n' "$token" >> "$fixture/calls"
+        if [ "$late_refusal" = true ] && [ "$token" != write-1 ]; then printf '[]\n'; else printf '%s\n' "$rules"; fi ;;
+      'api repos/owner/repo/rulesets/7')
+        [[ "$token" = write-* ]] || return 92
+        printf 'ruleset %s\n' "$token" >> "$fixture/calls"
+        printf '%s\n' "$ruleset" ;;
+      'api --hostname')
+        [[ "$token" = read-* ]] && [ "$3 $4" = 'github.com repos/owner/repo/git/ref/heads/feature' ] || return 92
+        [ -f "$fixture/remote" ] || return 1
+        jq -nc --arg sha "$(cat "$fixture/remote")" '{object:{sha:$sha}}' ;;
+      'pr list'|'issue view')
+        [[ "$token" = read-* ]] || return 92
+        printf '%s %s\n' "$2" "$token" >> "$fixture/calls"
+        if [ "$1" = issue ]; then printf '{}\n'
+        elif [ "$8" = merged ]; then
+          if [ -f "$fixture/merged-list" ]; then cat "$fixture/merged-list"
+          elif [ -f "$fixture/landed" ]; then jq --arg base "$(cat "$fixture/landed")" '.[].baseRefName=$base' "$fixture/pr"
+          else printf '[]\n'; fi
+        elif [ -f "$fixture/landed" ]; then printf '[]\n'
+        else cat "$fixture/pr"; fi ;;
+      'pr create'|'pr edit'|'issue close')
+        [[ "$token" = meta-* ]] || return 92
+        printf '%s %s\n' "$2" "$token" >> "$fixture/calls"
+        printf '%s\n' "$2" >> "$fixture/mutations"
+        if [ "$1" = pr ]; then approver_fixture_pr
+        else touch "$fixture/closed" "$fixture/tracker-projected"; fi ;;
+      'api repos/owner/repo/pulls/3')
+        [[ "$token" = read-* ]] || return 92
+        printf 'pull 3 %s\n' "$token" >> "$fixture/calls"
+        local observed_base=$lookup merged=false state=open
+        if [ -f "$fixture/landed" ]; then
+          observed_base=$(cat "$fixture/landed") merged=true state=closed
+        fi
+        [ ! -f "$fixture/unreadable" ] || return 1
+        case "$race_role" in
+          first) touch "$fixture/first-read"; wait_marker second-read || return $? ;;
+          second) touch "$fixture/second-read"; wait_marker request-sent || return $? ;;
+        esac
+        jq -nc --arg head "${observed_head:-$head}" --arg base "$observed_base" --arg state "$state" --argjson merged "$merged" \
+          '{number:3,state:$state,merged:$merged,head:{sha:$head},base:{ref:$base,repo:{full_name:"owner/repo"}}}' ;;
+      'api repos/owner/repo/pulls/3/merge')
+        [[ "$token" = write-* ]] && [ "${*:3}" = "--method PUT -f sha=$head" ] || return 92
+        printf 'merge %s\n' "$token" >> "$fixture/calls"
+        printf 'merge\n' >> "$fixture/mutations"
+        case "$merge_mode" in
+          success) printf '%s\n' "$base" > "$fixture/landed" ;;
+          retarget) printf 'phase-y\n' > "$fixture/landed" ;;
+          refused) printf 'gh: Merge conflict (HTTP 405)\n' >&2; return 1 ;;
+          timeout) printf 'phase-y\n' > "$fixture/landed"; touch "$fixture/unreadable"; return 124 ;;
+          accepted) printf '%s\n' "$base" > "$fixture/landed"; touch "$fixture/unreadable"; return 124 ;;
+          processing) return 124 ;;
+          race)
+            touch "$fixture/request-sent"; wait_marker reservation-lost || return $?
+            printf '%s\n' "$base" > "$fixture/landed" ;;
+          *) return 99 ;;
+        esac
+        printf '{"merged":true}\n' ;;
+      'api repos/owner/repo/actions/workflows/ci.yml/runs?'*)
+        if [[ "$token" != read-* ]] || [ "$no_actions" = true ]; then
+          printf 'gh: Not Found (HTTP 404)\n' >&2
+          return 1
+        fi
+        printf 'runs %s\n' "$token" >> "$fixture/calls"
+        jq -nc --arg head "$head" '{workflow_runs:[{id:7,created_at:"2026-01-01T00:00:00Z",head_sha:$head,path:".github/workflows/ci.yml"}]}' ;;
+      'api repos/owner/repo/actions/runs/7')
+        [[ "$token" = read-* ]] || return 92
+        jq -nc --arg head "$head" '{id:7,repository:{full_name:"owner/repo"},head_sha:$head,path:".github/workflows/ci.yml",status:"completed",conclusion:"success",run_attempt:1}' ;;
+      *) return 99 ;;
+    esac
+  }
+  handoff_cmd() (
+    [ "$* $AGENTIC_REQUIRE_IDENTITY" = '1 close --as approver approver' ] || return 99
+    HANDOFF_TOKEN=''
+    handoff_gh issue view 1 >/dev/null || return $?
+    handoff_identity approver || return $?
+    handoff_gh issue close 1
+  )
+  ship_gate() { [ -z "${AGENTIC_REQUIRE_IDENTITY:-}" ]; }
+  ship_pr_body() { printf 'Body\n' > "$HANDOFF_TMP/pr-body"; }
+  andon_desktop() { printf '%s\n' "$1" >> "$fixture/notifications"; }
+  reset_approver_ship() {
+    default=main no_actions=false late_refusal=false merge_mode=success lookup=$base
+    printf 'approver\tplan-app[bot]\t123\t456\ttest key\n' > "$identity"
+    printf '%s\n' "ship.push=${1:-human}" "ship.merge=${2:-human}" > "$fixture/authority"
+    rules='[{"type":"update","ruleset_id":7,"ruleset_source_type":"Repository","ruleset_source":"owner/repo"}]'
+    ruleset='{"id":7,"enforcement":"active","current_user_can_bypass":"never"}'
+    : > "$fixture/calls"; : > "$fixture/mutations"
+    printf '[]\n' > "$fixture/pr"
+    rm -f "$fixture/remote" "$fixture/remove-identity" "$fixture/closed" "$fixture/tracker-projected" \
+      "$fixture/landed" "$fixture/merged-list" "$fixture/unreadable" "$fixture/notifications" "$LEDGER_DIR/approver-fixture.jsonl"
+  }
+  ledger_init "$fixture/project" || return 1
+  run_approver_ship() {
+    rc=0
+    ship_cmd approver-ship "$doc" "$@" > "$fixture/out" 2>&1 || rc=$?
+  }
+  reset_approver_ship
+  approver_fixture_pr
+  run_approver_ship
+  [ "$rc" = 3 ] && [ ! -s "$fixture/mutations" ] && grep -Fq 'the human runs' "$fixture/out" ||
+    fail "checkout permissions overrode server push authority: $(cat "$fixture/out")"
+  cp "$fixture/head" "$fixture/remote"
+  printf '[]\n' > "$fixture/pr"
+  run_approver_ship
+  [ "$rc" = 3 ] && [ ! -s "$fixture/mutations" ] || fail 'human push authority allowed creating a PR'
+  for defect in absent invalid duplicate; do
+    reset_approver_ship approver
+    case "$defect" in
+      absent) rm "$fixture/authority" ;;
+      invalid) printf 'ship.merge=unknown\n' >> "$fixture/authority" ;;
+      duplicate) printf 'ship.push=human\n' >> "$fixture/authority" ;;
+    esac
+    run_approver_ship
+    [ "$rc" = 5 ] && [ ! -s "$fixture/mutations" ] && grep -Fq 'authority is unknown' "$fixture/out" ||
+      fail "unreadable or invalid server authority did not fail closed ($defect)"
+  done
+  reset_approver_ship human approver
+  cp "$fixture/head" "$fixture/remote"; approver_fixture_pr
+  run_approver_ship
+  [ "$rc" = 0 ] && [ "$(cat "$fixture/mutations")" = close ] &&
+    grep -Fxq 'ruleset write-1' "$fixture/calls" && grep -Fxq 'close meta-1' "$fixture/calls" &&
+    grep -Fq 'Human merge:' "$fixture/out" && ! grep -q '^pull 3 ' "$fixture/calls" ||
+    fail "human push with approver merge did not reach close-out: $(cat "$fixture/out")"
+
+  for phase in push merge; do
+    for defect in no-identity excluded missing-id evaluate always pull_requests_only exempt missing; do
+      if [ "$phase" = push ]; then reset_approver_ship approver human; else reset_approver_ship human approver; fi
+      case "$defect" in
+        no-identity) rm "$identity" ;;
+        excluded) rules='[]' ;;
+        missing-id) rules='[{"type":"update"}]' ;;
+        evaluate) ruleset='{"id":7,"enforcement":"evaluate","current_user_can_bypass":"never"}' ;;
+        missing) ruleset='{"id":7,"enforcement":"active"}' ;;
+        *) ruleset=$(jq -nc --arg bypass "$defect" '{id:7,enforcement:"active",current_user_can_bypass:$bypass}') ;;
+      esac
+      run_approver_ship
+      if [ "$defect" = no-identity ]; then
+        [ "$rc" = 5 ] || fail "missing identity returned $rc"
+      else
+        [ "$rc" = 3 ] && grep -Fq 'guard refused' "$fixture/out" ||
+          fail "$phase guard accepted $defect: $(cat "$fixture/out")"
+      fi
+      [ ! -s "$fixture/mutations" ] && ! grep -Fxq ambient "$fixture/calls" ||
+        fail "$phase guard reached a write or ambient authentication after $defect"
+    done
+  done
+  reset_approver_ship approver
+  default=feature
+  run_approver_ship
+  [ "$rc" = 3 ] && [ ! -s "$fixture/mutations" ] && grep -Fq 'refused on the default branch' "$fixture/out" ||
+    fail 'approver allowed a push to the default branch'
+  reset_approver_ship approver
+  late_refusal=true
+  run_approver_ship
+  [ "$rc" = 3 ] && [ ! -s "$fixture/mutations" ] && grep -Fxq 'rules write-2' "$fixture/calls" ||
+    fail 'approver pushed after its immediate guard failed'
+
+  reset_approver_ship approver
+  run_approver_ship
+  [ "$rc" = 0 ] && [ "$(paste -sd '|' "$fixture/mutations")" = 'push|create|close' ] ||
+    fail "approver push and close-out failed: $(cat "$fixture/out")"
+  [ "$(awk '/^authority |^mint write-|^rules |^ruleset |^push /' "$fixture/calls" | paste -sd '|' -)" = \
+    'authority read-1|mint write-1|rules write-1|ruleset write-1|mint write-2|rules write-2|ruleset write-2|push write-2' ] ||
+    fail 'approver push did not use a freshly minted and guarded token'
+  for phase in 'runs read-1' 'lifecycle close-out read-1' 'lifecycle pre-merge read-1' 'view read-1'; do
+    grep -Fxq "$phase" "$fixture/calls" || fail "missing read token use for $phase"
+  done
+  grep -Fxq 'create meta-1' "$fixture/calls" && grep -Fxq 'close meta-2' "$fixture/calls" ||
+    fail 'PR creation or close-out skipped its metadata token'
+  reset_approver_ship approver
+  cp "$fixture/head" "$fixture/remote"; approver_fixture_pr ''
+  run_approver_ship
+  [ "$rc" = 0 ] && [ "$(paste -sd '|' "$fixture/mutations")" = 'edit|close' ] &&
+    grep -Fxq 'edit meta-1' "$fixture/calls" || fail 'approver PR adoption did not use the metadata token'
+
+  reset_approver_ship
+  rm "$fixture/authority"
+  run_approver_ship --check-guard
+  [ "$rc" = 0 ] && [ ! -s "$fixture/mutations" ] &&
+    grep -Fxq 'effective rule=update ruleset_id=7 current_user_can_bypass=never run_count=1' "$fixture/out" &&
+    [ "$(awk '/^mint |^rules |^ruleset |^authority |^runs /' "$fixture/calls" | paste -sd '|' -)" = \
+      'mint write-1|rules write-1|ruleset write-1|mint read-1|runs read-1' ] ||
+    fail "guard check failed or entered a shipping phase: $(cat "$fixture/out")"
+  no_actions=true
+  run_approver_ship --check-guard
+  [ "$rc" = 5 ] && [ ! -s "$fixture/mutations" ] && grep -Fq 'Actions: read' "$fixture/out" ||
+    fail 'guard check did not diagnose missing Actions: read'
+  reset_approver_ship
+  cp "$fixture/head" "$fixture/remote"; approver_fixture_pr
+  no_actions=true
+  run_approver_ship
+  [ "$rc" = 5 ] && [ ! -s "$fixture/mutations" ] && grep -Fq 'Actions: read' "$fixture/out" ||
+    fail 'private CI read failure did not name Actions: read'
+  reset_approver_ship
+  cp "$fixture/head" "$fixture/remote"; approver_fixture_pr
+  : > "$fixture/remove-identity"
+  run_approver_ship
+  [ "$rc" = 5 ] && [ ! -s "$fixture/mutations" ] && ! grep -Fxq ambient "$fixture/calls" &&
+    grep -Fq 'required App identity is unavailable: approver' "$fixture/out" ||
+    fail "tracker close with missing App used an ambient login: $(cat "$fixture/out")"
+
+  base='phase-x'
+  sed '/^branch: feature$/a\
+base: phase-x
+' "$doc" > "$fixture/stacked-doc"
+  mv "$fixture/stacked-doc" "$doc"
+  git add -- "$doc" && git commit -qm stacked || return 1
+  head=$(git rev-parse HEAD)
+  printf '%s\n' "$head" > "$fixture/head"
+  reset_stacked_ship() {
+    reset_approver_ship human approver
+    printf '%s\n' "$head" > "$fixture/remote"
+    approver_fixture_pr
+  }
+  check_merge_ledger() {
+    ledger_read approver-fixture | jq -e --argjson count "$1" --arg outcome "${2-}" --arg head "$head" '
+      length==$count and
+      ($count==0 or (.[0].merge | .event=="attempt" and .pr==3 and .head==$head and .base=="phase-x")) and
+      ($count!=2 or (.[1].merge | .event=="result" and .pr==3 and .outcome==$outcome))' >/dev/null ||
+      fail "wrong merge ledger for $merge_mode"
+  }
+  reset_stacked_ship
+  late_refusal=true
+  run_approver_ship
+  [ "$rc" = 3 ] && [ "$(cat "$fixture/mutations")" = close ] && grep -Fq 'guard refused' "$fixture/out" ||
+    fail 'merge guard changed after close-out without refusing'
+  check_merge_ledger 0
+  : > "$fixture/calls"
+  late_refusal=false
+  run_approver_ship
+  [ "$rc" = 0 ] && [ "$(paste -sd '|' "$fixture/mutations")" = 'close|merge' ] &&
+    [ "$(awk '/^pull |^mint write-|^rules |^ruleset |^merge /' "$fixture/calls" | paste -sd '|' -)" = \
+      'mint write-1|rules write-1|ruleset write-1|pull 3 read-1|mint write-2|rules write-2|ruleset write-2|merge write-2|pull 3 read-1' ] &&
+    [ "$(awk '/^lifecycle / {print $2}' "$fixture/calls")" = pre-merge ] &&
+    grep -Fxq 'Run: agentic-flow clean approver-fixture' "$fixture/out" ||
+    fail "closed tracker did not resume with one guarded merge: $(cat "$fixture/out")"
+  check_merge_ledger 2 merged
+  rm "$fixture/remote"
+  : > "$fixture/calls"
+  run_approver_ship
+  [ "$rc" = 0 ] && [ "$(paste -sd '|' "$fixture/mutations")" = 'close|merge' ] &&
+    ! grep -q '^lifecycle ' "$fixture/calls" && grep -Fq 'merged into phase-x' "$fixture/out" ||
+    fail 'merged PR rerun did not exit with the clean command'
+
+  reset_stacked_ship
+  touch "$fixture/closed"
+  run_approver_ship
+  [ "$rc" = 0 ] && [ "$(paste -sd '|' "$fixture/mutations")" = 'close|merge' ] &&
+    [ "$(awk '/^lifecycle / {print $2}' "$fixture/calls")" = pre-merge ] ||
+    fail 'closed tracker with pending projection did not resume'
+
+  reset_stacked_ship
+  lookup='phase-y'
+  run_approver_ship
+  [ "$rc" = 3 ] && [ "$(cat "$fixture/mutations")" = close ] &&
+    grep -Fq 'PR #3 base phase-y differs from brief base phase-x' "$fixture/out" ||
+    fail 'fresh by-number base mismatch reached the merge'
+  check_merge_ledger 0
+
+  reset_stacked_ship
+  mv "$fixture/pr" "$fixture/merged-list"
+  jq '.[0] |= (.number=4 | .url="https://github.com/owner/repo/pull/4")' "$fixture/merged-list" > "$fixture/pr"
+  run_approver_ship
+  [ "$rc" = 3 ] && [ ! -s "$fixture/mutations" ] && grep -Fq 'ambiguous PR listing' "$fixture/out" ||
+    fail 'two matching open and merged candidates reached shipping'
+  printf '%s\n' "$base" > "$fixture/landed"
+  rm "$fixture/remote"
+  run_approver_ship
+  [ "$rc" = 0 ] && [ ! -s "$fixture/mutations" ] && grep -Fq 'PR #3 merged into phase-x' "$fixture/out" ||
+    fail 'matching merged PR without a ledger reservation did not report completion'
+
+  for merge_mode in retarget refused processing accepted timeout; do
+    local scenario=$merge_mode
+    reset_stacked_ship
+    merge_mode=$scenario
+    run_approver_ship
+    [ "$(paste -sd '|' "$fixture/mutations")" = 'close|merge' ] ||
+      fail "wrong mutation log for $merge_mode"
+    if [ "$merge_mode" = retarget ]; then
+      check_merge_ledger 2 incident
+      [ "$rc" = 1 ] && grep -Fq 'was found merged into phase-y' "$fixture/out" &&
+        ! grep -Fq 'PR #3 merged into' "$fixture/out" ||
+        fail 'retarget during merge did not report an incident'
+    else
+      check_merge_ledger 1
+      [ "$rc" = 0 ] && grep -Fq 'Human merge:' "$fixture/out" || fail "missing human fallback for $merge_mode"
+      if [ "$merge_mode" = refused ]; then grep -Fq 'Merge conflict (HTTP 405)' "$fixture/out" || fail 'missing GitHub merge refusal'; fi
+      if [ "$merge_mode" = accepted ]; then
+        rm "$fixture/unreadable"
+      else
+        if [ "$merge_mode" = processing ]; then
+          lookup='phase-y'
+          jq '.[0].baseRefName="phase-y"' "$fixture/pr" > "$fixture/retargeted-pr"
+          mv "$fixture/retargeted-pr" "$fixture/pr"
+        fi
+        run_approver_ship
+        check_merge_ledger 1
+        [ "$rc" = 0 ] && grep -Fq 'Human merge:' "$fixture/out" || fail "missing rerun fallback for $merge_mode"
+      fi
+      case "$merge_mode" in
+        timeout) rm "$fixture/unreadable" ;;
+        processing) printf 'phase-x\n' > "$fixture/landed" ;;
+      esac
+    fi
+    : > "$fixture/calls"
+    run_approver_ship
+    case "$merge_mode" in
+      timeout|retarget)
+        check_merge_ledger 2 incident
+        [ "$rc" = 1 ] && grep -Fq 'merge incident for PR #3 (approved base phase-x)' "$fixture/notifications" &&
+          grep -Fq 'merge incident for PR #3 (approved base phase-x)' "$fixture/out" &&
+          ! grep -q '^list \|^lifecycle \|^authority ' "$fixture/calls" ||
+          fail "incident for $merge_mode did not stop before phase selection"
+        : > "$fixture/calls"
+        run_approver_ship
+        [ "$rc" = 1 ] && [ ! -s "$fixture/calls" ] && grep -Fq 'merge incident for PR #3' "$fixture/out" ||
+          fail 'recorded incident disappeared on rerun' ;;
+      accepted|processing)
+        check_merge_ledger 2 merged
+        [ "$rc" = 0 ] && grep -Fq 'PR #3 merged into phase-x' "$fixture/out" ||
+          fail "approved-base merge after $merge_mode did not resolve on rerun" ;;
+      refused) check_merge_ledger 1 ;;
+    esac
+    [ "$(paste -sd '|' "$fixture/mutations")" = 'close|merge' ] || fail "retried merge after $merge_mode"
+  done
+
+  reset_stacked_ship
+  touch "$fixture/closed" "$fixture/tracker-projected"
+  merge_mode=race
+  ledger_ship() {
+    if ledger_append ship "$@"; then return 0; fi
+    if [ "$race_role" = second ]; then touch "$fixture/reservation-lost"; fi
+    return 1
+  }
+  (race_role=first; ship_cmd approver-ship "$doc") > "$fixture/first-out" 2>&1 &
+  local first_pid=$!
+  wait_marker first-read || fail 'first invocation did not reach the merge read'
+  (race_role=second; ship_cmd approver-ship "$doc") > "$fixture/second-out" 2>&1 ||
+    fail "concurrent loser failed: $(cat "$fixture/second-out")"
+  wait "$first_pid" || fail "concurrent winner failed: $(cat "$fixture/first-out")"
+  check_merge_ledger 2 merged
+  [ "$(cat "$fixture/mutations")" = merge ] && [ -f "$fixture/reservation-lost" ] &&
+    grep -Fq 'Human merge:' "$fixture/second-out" || fail 'concurrent approvers did not reserve exactly one merge'
+)
+approver_ship_tests || fail 'approver shipping regressions failed'
 
 test_timing_end
 fi # scenario
@@ -3025,6 +3531,29 @@ PREFIXES
       c2_send ship measured || fail 'metric ship failed'
   done
   ledger_ship measured "$c2/record.json" > "$c2/error" 2>&1 && fail 'duplicate ship accepted'
+  local merge_attempt='{"event":"attempt","pr":3,"head":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","base":"phase-x","invocation":"first"}'
+  local merge_result='{"event":"result","pr":3,"outcome":"merged","invocation":"second"}'
+  local malformed_merge
+  for malformed_merge in duplicate-attempt missing-attempt duplicate-result invalid-outcome invalid-head; do
+    jq -nc --arg test "$malformed_merge" --argjson attempt "$merge_attempt" --argjson result "$merge_result" '
+      def record($id; $merge): {v:1,kind:"ship",plan:"merge-replay",ship:$id,at:580,merge:$merge};
+      if $test=="missing-attempt" then record("result"; $result)
+      elif $test=="invalid-head" then record("attempt"; $attempt|.head+="\n")
+      else record("attempt"; $attempt),
+        (if $test=="duplicate-attempt" then record("another-attempt"; $attempt)
+        elif $test=="invalid-outcome" then record("result"; $result|.outcome="retry")
+        else record("result"; $result), record("another-result"; $result) end) end' > "$c2/invalid-merge"
+    sed '$d' "$c2/invalid-merge" > "$LEDGER_DIR/merge-replay.jsonl"
+    tail -1 "$c2/invalid-merge" > "$c2/record.json"
+    ledger_ship merge-replay "$c2/record.json" > "$c2/error" 2>&1 && fail "append accepted $malformed_merge"
+    cat "$c2/record.json" >> "$LEDGER_DIR/merge-replay.jsonl"
+    ledger_read merge-replay > "$c2/error" 2>&1 && fail "replay accepted $malformed_merge"
+  done
+  rm "$LEDGER_DIR/merge-replay.jsonl"
+  jq -n --argjson merge "$merge_attempt" '{v:1,kind:"ship",plan:"measured",ship:"merge-attempt",at:580,merge:$merge}' |
+    c2_send ship measured || fail 'metric merge attempt failed'
+  jq -n --argjson merge "$merge_result" '{v:1,kind:"ship",plan:"measured",ship:"merge-result",at:590,merge:$merge}' |
+    c2_send ship measured || fail 'metric merge result failed'
   mkdir -p "$LEDGER_STATE_DIR"
   jq -n 'def e($step;$seq;$event;$role;$at):
     {id:("measured/"+$step+"/"+($seq|tostring)+"/"+$event),event:$event,role:$role,at:$at};

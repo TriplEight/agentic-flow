@@ -384,6 +384,9 @@ fail	"ship retry push count differs: $(cat "$stored/out")"
 fail	'close-out attempted more than one push'
 fail	'failed forced gate left evidence or proceeded'
 fail	'ordinary ship did not retry a failed forced gate'
+fail	'failed make test did not stop ship before the gate and push'
+fail	'ordinary ship did not retry after a failed make test'
+fail	'ship retry make test count differs'
 fail	'ship compared the head of a different repository'
 fail	'ship did not check the remote head before pushing'
 fail	'ship did not recover from a corrupt gate record and API 500'
@@ -1233,3 +1236,104 @@ fail	'escalating bounce changed its markers or station summary'
 fail	'escalating bounce changed the packet findings'
 fail	'generated ask changed the diagnostic header'
 fail	'diagnostic section order changed'
+assert_file	"$file.agentic-new"
+assert_no_file	.selected-policy
+attest_case	NEEDS-REVIEW '(PR listing|same-repo)' close-out
+attest_case	NEEDS-REVIEW 'last approved head as its only parent' close-out
+attest_case	READY "attested head $head" close-out
+attest_case	READY "attested head $head" pre-merge
+attest_case	READY 'review by reviewer.*final-review' close-out
+attest_case	UNVERIFIED 'run git fetch origin ffffffffffffffffffffffffffffffffffffffff' close-out
+fail	"$key changed $file"
+fail	"$key default is not human"
+fail	"$key did not lift just approver-ship in the Claude project"
+fail	"attestation expected $expected $reason: $(cat "$fixture/out")"
+fail	"attestation reported $expected with exit $rc"
+fail	"canary omitted $prefix"
+fail	"command policy did not reject: $invalid"
+fail	"could not set $key"
+fail	"could not unset $key"
+fail	"explicit PR attestation changed: $(cat "$fixture/out")"
+fail	"launched $cli station did not load both shipping and custom denies"
+fail	"render failed to include both shipping and custom denies in $file"
+fail	"rendered $cli station did not launch"
+fail	"shipping with attested evidence failed: $(cat "$stored/out")"
+fail	"stale $cli station did not refuse with a policy diagnostic"
+fail	"unsetting $key did not restore the default rules"
+fail	"upgrade omitted the safe default for $key"
+fail	'Claude project default shipping denies are incomplete'
+fail	'attested shipping did not close the tracker and check pre-merge on the first pass'
+fail	'attested shipping waited for a reviewer'
+fail	'automatic attestation did not make exactly one bounded PR listing'
+fail	'built-in approver-ship forms are incomplete'
+fail	'command policy did not diagnose an orphaned lift'
+fail	'could not load shipping policy'
+fail	'cannot enter the stale station policy fixture'
+fail	'could not render stale station files'
+fail	'could not render the preserved policy with shipping denies'
+fail	'could not resolve project canaries'
+fail	'customized shipping policy upgrade failed'
+fail	'default shipping policy differs from the shipped rules'
+fail	'explicit PR URL did not attest via its existing path'
+fail	'explicit PR URL triggered PR discovery'
+fail	'interactive Claude canaries did not respect just the approver-ship lift'
+fail	'invalid history reached the attestation CI check'
+fail	'invalid lift changed the Claude project'
+fail	'main close-out attestation regressions failed'
+fail	'render acknowledged the pending shipping upgrade'
+fail	'review fallback omitted the attestation failure'
+fail	'stacked close-out attestation regressions failed'
+fail	'station render changed the pending upgrade'
+fail	'unresolved PR listing reached attestation'
+fail	'upgrade did not install shipping lifts'
+fail	'upgrade overwrote the custom policy or stale station profiles'
+fail	"$phase guard accepted $defect: $(cat "$fixture/out")"
+fail	"$phase guard reached a write or ambient authentication after $defect"
+fail	"approver $scope accepted an extra permission"
+fail	"approver $scope check printed a token"
+fail	"approver $scope did not mint with the exact scope"
+fail	"approver push and close-out failed: $(cat "$fixture/out")"
+fail	"checkout permissions overrode server push authority: $(cat "$fixture/out")"
+fail	"guard check failed or entered a shipping phase: $(cat "$fixture/out")"
+fail	"human push with approver merge did not reach close-out: $(cat "$fixture/out")"
+fail	"missing identity returned $rc"
+fail	"missing read token use for $phase"
+fail	"reviewer can request $scope"
+fail	"tracker close with missing App used an ambient login: $(cat "$fixture/out")"
+fail	"unreadable or invalid server authority did not fail closed ($defect)"
+fail	'PR creation or close-out skipped its metadata token'
+fail	'approver PR adoption did not use the metadata token'
+fail	'approver allowed a push to the default branch'
+fail	'approver contents-write accepted a read-only contents token'
+fail	'approver push did not use a freshly minted and guarded token'
+fail	'approver pushed after its immediate guard failed'
+fail	'approver shipping regressions failed'
+fail	'approver shipping token scopes failed verification'
+fail	'guard check did not diagnose missing Actions: read'
+fail	'human push authority allowed creating a PR'
+fail	'private CI read failure did not name Actions: read'
+fail	"append accepted $malformed_merge"
+fail	"approved-base merge after $merge_mode did not resolve on rerun"
+fail	"closed tracker did not resume with one guarded merge: $(cat "$fixture/out")"
+fail	"concurrent loser failed: $(cat "$fixture/second-out")"
+fail	"concurrent winner failed: $(cat "$fixture/first-out")"
+fail	"incident for $merge_mode did not stop before phase selection"
+fail	"missing human fallback for $merge_mode"
+fail	"missing rerun fallback for $merge_mode"
+fail	"replay accepted $malformed_merge"
+fail	"retried merge after $merge_mode"
+fail	"wrong merge ledger for $merge_mode"
+fail	"wrong mutation log for $merge_mode"
+fail	'closed tracker with pending projection did not resume'
+fail	'concurrent approvers did not reserve exactly one merge'
+fail	'first invocation did not reach the merge read'
+fail	'fresh by-number base mismatch reached the merge'
+fail	'matching merged PR without a ledger reservation did not report completion'
+fail	'merge guard changed after close-out without refusing'
+fail	'merged PR rerun did not exit with the clean command'
+fail	'metric merge attempt failed'
+fail	'metric merge result failed'
+fail	'missing GitHub merge refusal'
+fail	'recorded incident disappeared on rerun'
+fail	'retarget during merge did not report an incident'
+fail	'two matching open and merged candidates reached shipping'

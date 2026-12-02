@@ -188,8 +188,8 @@ in the adopting project's risk register, or assign another CLI. Use supervised
 one station. Answer andon, then run `ship <doc>` from the plan worktree when ready. For
 a new PR, `ship` prepares and commits the close-out before its first push. If it stops
 with a staged close-out, commit it before resuming `ship`. When resuming after CI or
-final review, `ship` reuses a green `make ship-gate` result for the same tree, gate inputs,
-and harness version. It skips pushing when it confirms the destination branch has the
+final review, `ship` reuses a green `make test` and `make ship-gate` result for the same tree,
+gate inputs, and harness version. It skips pushing when it confirms the destination branch has the
 exact head. Use `ship <doc> --force-gate` to rerun the optional gate. Merge after the
 shipping checks pass.
 
@@ -357,7 +357,8 @@ that removes the `accepted-risk=` line from the policy.
 
 1. Register three GitHub Apps, one per role. Disable webhooks if unused. Give each
    only repository permissions **Issues: write**, **Pull requests: write**,
-   **Contents: read**, **Metadata: read**. Install each using **Only select
+   **Contents: read**, **Metadata: read**. For approver shipping, grant the
+   approver App **Contents: write** and **Actions: read**. Install each using **Only select
    repositories**, selecting the target repository. Record its numeric App ID,
    installation ID and bot login (`app-slug[bot]`).
 2. Generate each App's RSA private key and store it in the workstation keychain,
@@ -385,7 +386,7 @@ that removes the `accepted-risk=` line from the policy.
    then run `scripts/doctor.sh --check` to check all roles.
 
 Minting requires `openssl`, `curl`, `jq`, `git` and the platform keychain tool.
-The request selects the repository and four permissions explicitly, following
+The request selects the repository and its permissions explicitly, following
 [GitHub's installation-token interface](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app).
 Every mint validates returned scope and expiry. `--check` prints no token; without
 it, the command prints the token to stdout for an in-memory caller. The command
@@ -401,3 +402,25 @@ REST comment authors use `slug[bot]`; GraphQL and `gh issue view --json comments
 can use `slug`. The hook reads REST user types and lifecycle requests GraphQL
 `__typename`. Both share a normalizer that adds `[bot]` only for a typed Bot,
 keeping a human with the same slug separate.
+
+### Approver shipping
+
+In the repository's ruleset settings, create an **Active** branch ruleset targeting the
+default branch and enable **Restrict updates**. Add only **Repository administrators** to
+the bypass list in **For pull requests only** mode. Keep the approver App off the bypass
+list. GitHub must report the update rule as effective on the default branch and report
+`current_user_can_bypass=never` for the approver's Contents: write token.
+
+From an approved plan worktree, run
+`scripts/agentic-flow approver-ship <doc> --check-guard`. It prints the effective update
+rule, its ruleset ID, the bypass value, and the count of policy workflow runs visible
+to the approver read token. Check this on a private adopter repository to verify
+**Actions: read**. An App with bypass access must fail the guard. If testing bypass
+in a repository you administer, remove the App from the list before enabling approver
+shipping.
+
+Use `scripts/agentic-flow setup` to choose who pushes the plan branch. The settings
+take effect after they land on the default branch. The approver then runs
+`scripts/agentic-flow approver-ship <doc>` from the plan worktree. With
+`ship.push=human`, the human runs `ship` to push the exact head and open the PR
+before the approver can continue. The human merges PRs into the default branch.

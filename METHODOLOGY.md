@@ -25,10 +25,10 @@
 
 | Role | Who (default) | Output |
 |------|---------------|--------|
-| **Plan / Close-out** | Claude | Analysis and implementation briefs, GitHub issues, then Tracker/Status updates, document move, and closing the tracking or Standard work issue after review. Commits with `git-claude`. |
+| **Plan / Close-out** | Claude | Analysis and implementation briefs, GitHub issues, then Tracker/Status updates, document move, and closing the tracking or Standard work issue after review. Can push plan branches when authorized. Commits with `git-claude`. |
 | **Execute** | Codex | Code that satisfies the issues generated from a plan, one logical commit per step, each recorded as a comment on its step issue. Commits with `git-codex`. |
 | **Review** | OpenCode | Reviews each completed step against the brief, returns findings or records approval; closes Strict sub-issues and relabels Standard work issues for close-out. Commits any review-note changes with `git-opencode`. |
-| **Own / merge / deploy** | Human | Approves plans, merges PRs, controls all pushes and releases. |
+| **Own / merge / deploy** | Human | Approves plans, merges default-branch PRs and any PR awaiting human merge, and controls shipping permissions and releases. |
 
 **Review is a separate role on purpose.** The value is independence: the agent that wrote the
 code is not the agent that judges it. Claude may still run `/code-review` (§8) as a *second*
@@ -76,7 +76,7 @@ opt-out reassigns the review, it never leaves it to both.
   Close-out (Claude)                tick the Tracker, update Status and commit the doc move
         │
         ▼
-  ship (human)                      push once, open the PR and wait for CI and final review
+  ship / approver-ship             push once, open the PR and wait for CI and final review
         │                           then close the named issue and verify pre-merge readiness
         ▼
   Merge (human)  ────────────────▶  the PR. Reviewed issues are already closed;
@@ -85,7 +85,8 @@ opt-out reassigns the review, it never leaves it to both.
   agentic-flow clean <plan-id>     remove the merged plan branch and worktree
 ```
 
-The human approves, runs `agentic-flow run`, answers andon, runs `ship`, and merges.
+The human approves, runs `agentic-flow run`, answers andon, and merges default-branch PRs.
+The human runs `ship` or authorizes the planner to push plan branches with `approver-ship` (§6).
 The controller verifies station results and performs handoffs; supervised `run --once`
 skips the unattended entry gate. Interactive stations use the commands in §6.
 
@@ -145,6 +146,9 @@ file location. `agentic-flow token <role> --check` mints a repository-scoped tok
 and validates permissions without printing it. Configured identity failures never
 fall back to ambient credentials. Switching to distinct-account is an adoption
 decision that removes the accepted-risk= line from the policy.
+
+Approver shipping requires Contents write and Actions read on the approver App and
+an active default-branch update restriction. See [Approver shipping](ADOPTION.md#approver-shipping).
 
 ### Assurance profiles
 
@@ -419,18 +423,20 @@ Rules:
 
 1. After all steps are approved, use `agentic-flow close-out prep <doc>` in the plan worktree
    and commit the staged doc move and index. Prep writes `Implementation PR: source=final-approval`
-   so the PR can be resolved from the reviewer's final approval after it exists. On a clean
+   so verification can resolve the PR after it exists. On a clean
    worktree with no PR, `ship` can prepare and commit this change using `AGENTIC_CLOSER_COMMIT`
    (defaults to `git-claude` when installed). If no closer command is available, `ship` stages
    the close-out and stops before pushing so the closer can commit it.
-2. The human runs `agentic-flow ship <doc> --wait-review`. It runs `make ship-gate` when
-   available, pushes the prepared head once, opens the PR, and waits for CI and final review.
+2. The human runs `agentic-flow ship <doc> --wait-review`. It runs `make test` and then
+   `make ship-gate` when the latter is available, pushes the prepared head once, opens the PR, and waits for CI and any required review.
    On a re-run, it reuses a green gate record for the same tree, gate inputs, and harness
    version. `--force-gate` clears the matching record and reruns the gate. It skips the push
    when it can confirm that the branch at the configured push destination already has the
    exact head. A review bounce that changes the head requires another push and fresh evidence.
-3. After CI succeeds, the reviewer records final approval for that PR, head, run, and attempt
-   with `agentic-flow final-approve <moved-doc>`. `ship` finishes close-out, closes the tracker
+3. After CI succeeds, `ship` verifies that the PR head is a single close-out commit on top
+   of the last approved step. If attestation fails, the reviewer records final approval for
+   that PR, head, run, and attempt with `agentic-flow final-approve <moved-doc>`.
+   With either form of evidence, `ship` finishes close-out, closes the tracker
    or Standard work issue, and checks pre-merge readiness. The human merges and runs
    `agentic-flow clean <plan-id>`. Cleanup requires the plan tip to be an ancestor of the base.
 
@@ -438,6 +444,19 @@ Plans with an open PR from the previous two-push workflow finish on that path. `
 the in-progress doc with `close-out prep <doc> --pr <url>`. The closer commits it and the human
 runs `ship` again to push and verify the final head. Existing `Implementation PR: url=…`
 documents continue to verify.
+
+The planner can run `agentic-flow approver-ship <doc>` with the approver App. The
+command reads shipping permissions from the server's default branch. With
+`ship.push=approver`, it guards the default branch before any write and again with
+the exact token used for the HTTPS push. With `ship.push=human`, the remote branch
+must already have the exact local head and an open PR. CI and lifecycle evidence use
+the App's read token. PR metadata writes and tracker close-out use its approver token.
+With `ship.merge=approver`, the command checks the PR's approved non-default base again
+and guards the token before requesting the merge. The local ledger reserves one request
+per PR and reconciles the result by PR number. A rerun after tracker close starts at the
+pre-merge gate. An unresolved attempt leaves the merge to the human. A merge to a different
+base or with a different head is reported as an incident on every rerun. Use `--check-guard`
+to verify the effective default-branch rule and Actions read access without making a write.
 
 ---
 
@@ -485,9 +504,13 @@ Fixes #73
 ### Shipped guardrails
 
 - **Native command policy.** `config/command-policy.tsv` generates deny rules for Claude
-  Code, Codex, and OpenCode. These reserve push and merge for the human, enforce named
-  staging, and route workflow writes through the lifecycle commands. The controller loads
-  the station rules. Codex also uses `scripts/hooks/guard-attached-git-dir.sh` for the
+  Code, Codex, and OpenCode. These reserve direct push and merge for the human, enforce
+  named staging, and route workflow writes through the lifecycle commands. The loader
+  adds built-in `approver-ship` denies. `config/command-policy-lifts.tsv` can lift those
+  denies in Claude's project settings when either `ship.push` or `ship.merge` is set to
+  `approver` in the checkout. The default branch controls approver shipping authority.
+  The controller loads the full station policy, and `ship` cannot be lifted.
+  Codex also uses `scripts/hooks/guard-attached-git-dir.sh` for the
   attached Git-directory option. Install the Codex rules for interactive sessions.
   [Adoption and verification](ADOPTION.md#verify)
 - **Git pre-commit secret scan.** Set `core.hooksPath` to `scripts/git-hooks`, or chain

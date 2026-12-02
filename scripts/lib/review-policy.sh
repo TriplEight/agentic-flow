@@ -20,14 +20,19 @@ review_bounded() {
     [1-9]|1[0-9]|20) ;;
     *) echo 'review_bounded: timeout must be an integer from 1 to 20' >&2; return 2 ;;
   esac
+  review_run_bounded "$limit" command "$@"
+}
+
+review_run_bounded() { # seconds, command|group, executable and arguments
   # One supervisor owns both the alarm and the command: no sleep child to leak.
   # Only signal an unreaped child, so a recycled PID can never be targeted.
   perl -e '
     use POSIX ();
-    my ($limit, @command) = @ARGV;
+    my ($limit, $scope, @command) = @ARGV;
     my $pid = fork;
     die "review_bounded: fork failed: $!\n" unless defined $pid;
     if (!$pid) {
+      if ($scope eq "group") { POSIX::setsid() or POSIX::_exit(125); }
       exec { $command[0] } @command;
       POSIX::_exit($!{ENOENT} ? 127 : 126);
     }
@@ -35,7 +40,7 @@ review_bounded() {
     $SIG{ALRM} = sub {
       local $?;
       my $done = waitpid($pid, POSIX::WNOHANG());
-      if ($done == 0) { kill "TERM", $pid; }
+      if ($done == 0) { kill "TERM", ($scope eq "group" ? -$pid : $pid); }
       elsif ($done == $pid) { $status = $?; }
     };
     alarm $limit;
@@ -48,7 +53,7 @@ review_bounded() {
     }
     alarm 0;
     exit(($status & 127) ? 128 + ($status & 127) : $status >> 8);
-  ' "$limit" "$@"
+  ' "$@"
 }
 
 read_review_policy() {

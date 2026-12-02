@@ -109,7 +109,13 @@
       "Bash(agentic-flow setup:*)",
       "Bash(rtk proxy scripts/agentic-flow setup:*)",
       "Bash(rtk proxy ./scripts/agentic-flow setup:*)",
-      "Bash(rtk proxy agentic-flow setup:*)"
+      "Bash(rtk proxy agentic-flow setup:*)",
+      "Bash(scripts/agentic-flow approver-ship:*)",
+      "Bash(./scripts/agentic-flow approver-ship:*)",
+      "Bash(agentic-flow approver-ship:*)",
+      "Bash(rtk proxy scripts/agentic-flow approver-ship:*)",
+      "Bash(rtk proxy ./scripts/agentic-flow approver-ship:*)",
+      "Bash(rtk proxy agentic-flow approver-ship:*)"
     ]
   },
   "sandbox": {

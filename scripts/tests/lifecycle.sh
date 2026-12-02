@@ -14,7 +14,11 @@ ship_gate_tests() (
   SHIP_HEAD=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   SHIP_CI_TIMEOUT=3600
   HANDOFF_REPO=owner/repo SHIP_TITLE=Fixture SHIP_PLAN=fixture
-  SHIP_PR='{"number":3,"url":"https://github.com/owner/repo/pull/3","title":"Fixture","bodyIsBlank":false}'
+  printf '%s\n' '- **Tracking issue:** url=https://github.com/owner/repo/issues/1' > docs/done/plan.md
+  local test_pr
+  test_pr=$(jq -nc --arg head "$SHIP_HEAD" \
+    '{number:3,url:"https://github.com/owner/repo/pull/3",title:"Fixture",bodyIsBlank:false,headRefOid:$head}')
+  SHIP_PR=$test_pr
   export SHIP_GATE_ACTIONS="$fixture/actions"
   git() {
     case "$1" in
@@ -28,8 +32,8 @@ ship_gate_tests() (
   ship_pr_body() { return 0; }
   close_out_cmd() { printf '%s\n' "$1" >> "$SHIP_GATE_ACTIONS"; }
   handoff_gh() { printf 'pr-create\n' >> "$SHIP_GATE_ACTIONS"; }
-  ship_pr() { SHIP_PR='{"number":3,"url":"https://github.com/owner/repo/pull/3","title":"Fixture","bodyIsBlank":false}'; }
-  ship_wait_visibility() { return 0; }
+  handoff_read() { JOURNAL_TOPOLOGY=work-standard HANDOFF_REPLAY='{"state":"closing"}'; }
+  ship_wait_visibility() { SHIP_PR=$test_pr; }
   ship_wait_ci() { return 0; }
   ship_lifecycle() { printf 'READY fixture\n'; }
   andon_desktop() { :; }
@@ -38,7 +42,9 @@ ship_gate_tests() (
     SHIP_DOC=docs/done/plan.md
     [ "$phase" != initial ] || SHIP_PR=null
     cat > Makefile <<'MAKE'
-.PHONY: ship-gate
+.PHONY: test ship-gate
+test:
+	@:
 ship-gate:
 	@echo 'gate' >> "$$SHIP_GATE_ACTIONS"
 	@echo 'self-test failed: group: hooks' >&2
@@ -64,7 +70,9 @@ MAKE
     # On success the gate precedes every push, and final close-out is already committed.
     [ "$phase" != initial ] || SHIP_PR=null
     cat > Makefile <<'MAKE'
-.PHONY: ship-gate
+.PHONY: test ship-gate
+test:
+	@:
 ship-gate:
 	@echo "gate" >> "$$SHIP_GATE_ACTIONS"
 MAKE
@@ -264,11 +272,16 @@ case "$*" in
     else
       printf '{"state":"%s","labels":[{"name":"agent:claude"},{"name":"needs-closing"}],"body":"<!-- agentic-flow:plan:fixture tracker spec:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -->"}\n' "${LIFE_ISSUE_STATE:-OPEN}"
     fi ;;
-  *'issue list'*) printf '[{"number":3,"state":"%s","body":"### Verify\\n\\nCheck step:example spec: syntax.\\n\\n<!-- agentic-flow:plan:fixture step:f-1 spec:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -->"}]\n' "${LIFE_STEP_STATE:-CLOSED}" ;;
+  *'issue list'*)
+    if [ -n "${LIFE_DISCOVERY_JSON:-}" ]; then cat "$LIFE_DISCOVERY_JSON"
+    else printf '[{"number":3,"state":"%s","body":"### Verify\\n\\nCheck step:example spec: syntax.\\n\\n<!-- agentic-flow:plan:fixture step:f-1 spec:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -->"}]\n' "${LIFE_STEP_STATE:-CLOSED}"; fi ;;
+  *'api repos/owner/repo/pulls --method GET -f state=all -f head=owner:feature -f base='*' -F per_page=100')
+    cat "$LIFE_PULLS_JSON" ;;
   *'api repos/owner/repo/pulls/2'*) cat "$LIFE_PR_JSON" ;;
   *'api graphql '*'number=1'*) cat "$LIFE_COMMENTS_JSON" ;;
   *'api graphql '*'number=2'*) cat "$LIFE_PR_COMMENTS_JSON" ;;
   *'api graphql '*'number=3'*) cat "$LIFE_STEP_COMMENTS_JSON" ;;
+  *'api repos/owner/repo/actions/workflows/ci.yml/runs?'*) cat "$LIFE_RUNS_JSON" ;;
   *'api repos/owner/repo/actions/runs/100'*)
     [ "${LIFE_RUN_FAIL:-false}" = false ] || exit 1
     cat "$LIFE_RUN_JSON" ;;
@@ -886,3 +899,192 @@ cp "$TMP/lifecycle-policy-valid" "$V2FIX/.agentic-flow-review-policy"
 sed '/^reviewer=/d; /^executor=/d; /^approver=/d' "$TMP/lifecycle-policy-valid" > "$V2FIX/.agentic-flow-review-policy"
 review_case 'missing role logins' UNVERIFIED 'review policy missing or invalid'
 cp "$TMP/lifecycle-policy-valid" "$V2FIX/.agentic-flow-review-policy"
+
+close_out_attestation_tests() (
+  local base=$1 fixture="$TMP/attest-$1" repo="$TMP/attest-$1/repo"
+  local source=docs/inprogress/feature-attest.md done_doc=docs/done/feature-attest.md
+  local base_sha rev approved head extra candidate phase
+  mkdir -p "$repo/config" "$repo/docs/inprogress" "$repo/docs/done"
+  cd "$repo" || return 1
+  git init -qb main
+  git config user.name Fixture
+  git config user.email fixture@example.invalid
+  git config commit.gpgsign false
+  git remote add origin https://github.com/owner/repo.git
+  git commit --allow-empty -qm main
+  if [ "$base" != main ]; then
+    git checkout -qb "$base"
+    printf 'stacked base\n' > phase.txt
+    git add -- phase.txt
+    git commit -qm "stacked base"
+  fi
+  cp "$ROOT/config/workflow.tsv" config/workflow.tsv
+  cp "$ROOT/docs/README.md" docs/README.md
+  printf '%s\n' version=1 workflow=.github/workflows/ci.yml identity-mode=distinct-account \
+    executor=executor reviewer=reviewer approver=owner owner=owner > .agentic-flow-review-policy
+  AGENTIC_PROJECT_ROOT="$repo" "$ROOT/scripts/docs-index.sh" >/dev/null
+  git add -- config/workflow.tsv docs/README.md .agentic-flow-review-policy
+  git commit -qm 'baseline policy and index'
+  base_sha=$(git rev-parse HEAD)
+  git checkout -qb feature
+  cat > "$source" <<'ATTEST_PLAN'
+# Feature — Attestation
+
+## Tracker
+- [ ] alpha — open
+
+# Part B — Implementation brief
+```agentic-flow-plan
+id: attest-fixture
+profile: standard
+branch: feature
+steps: alpha
+```
+## Alpha — Ship
+**DoD:** ship finishes
+**Verify:** make check
+**Risks:** stale head
+**Red-first:** none
+
+## Status
+- **Evidence schema:** v2
+- **Tracking issue:** url=https://github.com/owner/repo/issues/1
+- **Approval:** pending
+- **Implementation head:** source=pr-head
+- **Implementation PR:** source=final-approval
+- **Verification evidence:** source=final-approval-run
+- **Review verdict:** source=close-out-attestation
+- **Memory:** status=n/a
+ATTEST_PLAN
+  if [ "$base" != main ]; then
+    sed "/^branch: feature$/a\\
+base: $base" "$source" > "$fixture/explicit-base"
+    mv "$fixture/explicit-base" "$source"
+  fi
+  git add -- "$source"
+  git commit -qm brief
+  rev=$(git rev-parse HEAD)
+  sed "s/pending$/status=approved; by=owner; at=2026-01-01; rev=$rev/" "$source" > "$fixture/approved"
+  mv "$fixture/approved" "$source"
+  git add -- "$source"
+  git commit -qm approval
+  printf 'approved code\n' > implementation.txt
+  git add -- implementation.txt
+  git commit -qm implementation
+  approved=$(git rev-parse HEAD)
+  git mv -- "$source" "$done_doc"
+  sed 's/^- \[ \] alpha/- [x] alpha/' "$done_doc" > "$fixture/done"
+  mv "$fixture/done" "$done_doc"
+  AGENTIC_PROJECT_ROOT="$repo" "$ROOT/scripts/docs-index.sh" >/dev/null
+  git add -- "$done_doc" docs/README.md
+  git commit -qm close-out
+  head=$(git rev-parse HEAD)
+
+  local -x PATH="$LIFE_API:$PATH" AGENTIC_PROJECT_ROOT="$repo"
+  local -x LIFE_CALLS="$fixture/calls" LIFE_ISSUE_BODY_FILE="$fixture/body" LIFE_ISSUE_STATE=OPEN
+  local -x LIFE_DISCOVERY_JSON="$fixture/discovery" LIFE_COMMENTS_JSON="$fixture/comments"
+  local -x LIFE_PULLS_JSON="$fixture/pulls" LIFE_PR_JSON="$fixture/pr"
+  local -x LIFE_RUNS_JSON="$fixture/runs" LIFE_RUN_JSON="$fixture/run" LIFE_RUN_FAIL=false
+  printf '%s\n' \
+    "<!-- agentic-flow:plan:attest-fixture step:alpha spec:$rev journal=v1 approved=$rev approved-by:owner approved-at:2026-01-01T00:00:00Z -->" \
+    '<!-- agentic-flow:topology:standard -->' > "$LIFE_ISSUE_BODY_FILE"
+  jq -n --rawfile body "$LIFE_ISSUE_BODY_FILE" '[{number:1,body:$body,author:{login:"owner",is_bot:false}}]' > "$LIFE_DISCOVERY_JSON"
+  jq -n --rawfile body "$LIFE_ISSUE_BODY_FILE" --arg head "$approved" '
+    def comment($id; $author; $body):
+      {id:("comment-"+$id),fullDatabaseId:$id,createdAt:"2026-01-01T00:00:00Z",lastEditedAt:null,author:{login:$author},body:$body};
+    {data:{repository:{issue:{number:1,title:"Attestation",body:$body,state:"OPEN",
+      labels:{pageInfo:{hasNextPage:false},nodes:[]},comments:{pageInfo:{hasNextPage:false},nodes:[
+        comment("1";"executor";"agentic-flow-transition: v=1; id=attest-fixture/alpha/1/submit; event=submit; from=executing; role=executor; head="+$head+"\nImplemented in "+$head),
+        comment("2";"reviewer";"agentic-flow-transition: v=1; id=attest-fixture/alpha/2/approve; event=approve; from=reviewing; role=reviewer; head="+$head+"\nagentic-flow-review: status=approved; step=alpha; head="+$head+"; role=reviewer")
+      ]}}}}}' > "$LIFE_COMMENTS_JSON"
+
+  attest_pr() { # head, optional base SHA
+    jq -n --arg head "$1" --arg base "$base" --arg sha "${2:-$base_sha}" '
+      {number:2,state:"open",merged_at:null,
+        head:{ref:"feature",sha:$head,repo:{full_name:"owner/repo"}},
+        base:{ref:$base,sha:$sha,repo:{full_name:"owner/repo"}}}' > "$LIFE_PR_JSON"
+    jq -s . "$LIFE_PR_JSON" > "$LIFE_PULLS_JSON"
+    jq -n --arg head "$1" '{workflow_runs:[{id:100,created_at:"2026-01-01T00:00:00Z",
+      head_sha:$head,path:".github/workflows/ci.yml"}]}' > "$LIFE_RUNS_JSON"
+    jq -n --arg head "$1" '{repository:{full_name:"owner/repo"},path:".github/workflows/ci.yml",
+      head_sha:$head,status:"completed",conclusion:"success",run_attempt:1}' > "$LIFE_RUN_JSON"
+  }
+  attest_case() { # expected result, expected diagnostic, phase
+    local expected=$1 reason=$2 phase=$3 rc=0
+    : > "$LIFE_CALLS"
+    "$ROOT/scripts/lifecycle-status.sh" --doc "$repo/$done_doc" --phase "$phase" --check --verify-evidence \
+      > "$fixture/out" 2>&1 || rc=$?
+    grep -Eq "^$expected.*$reason" "$fixture/out" || fail "attestation expected $expected $reason: $(cat "$fixture/out")"
+    if [ "$expected" = READY ]; then [ "$rc" = 0 ]; else [ "$rc" = 1 ]; fi ||
+      fail "attestation reported $expected with exit $rc"
+    [ "$(grep -c '^api repos/owner/repo/pulls --method GET ' "$LIFE_CALLS")" = 1 ] ||
+      fail 'automatic attestation did not make exactly one bounded PR listing'
+  }
+
+  if [ "$base" = main ]; then
+    git checkout -q --detach "$approved"
+    printf 'extra code\n' >> implementation.txt
+    git add -- implementation.txt
+    git commit -qm extra
+    extra=$(git rev-parse HEAD)
+    for candidate in extra reverted; do
+      git checkout -q --detach "$extra"
+      if [ "$candidate" = reverted ]; then git revert --no-edit "$extra" >/dev/null; fi
+      git cherry-pick "$head" >/dev/null
+      attest_pr "$(git rev-parse HEAD)"
+      attest_case NEEDS-REVIEW 'last approved head as its only parent' close-out
+      if grep -q '/actions/workflows/' "$LIFE_CALLS"; then fail 'invalid history reached the attestation CI check'; fi
+    done
+    mv "$LIFE_COMMENTS_JSON" "$fixture/step-comments"
+    jq --arg head "$(git rev-parse HEAD)" --arg run "$LIFE_RUN_URL" '.data.repository.issue.comments.nodes += [{
+      id:"final-review",fullDatabaseId:"3",createdAt:"2026-01-01T00:00:00Z",lastEditedAt:null,author:{login:"reviewer"},
+      body:("agentic-flow-review: status=approved; pr=2; head="+$head+"; run="+$run+"; attempt=1; role=reviewer")
+    }]' "$fixture/step-comments" > "$LIFE_COMMENTS_JSON"
+    attest_case READY 'review by reviewer.*final-review' close-out
+    grep -Eq '^NEEDS-REVIEW .*last approved head' "$fixture/out" || fail 'review fallback omitted the attestation failure'
+    mv "$fixture/step-comments" "$LIFE_COMMENTS_JSON"
+
+    sed 's|source=final-approval$|url=https://github.com/owner/repo/pull/2|' "$done_doc" > "$fixture/explicit-url"
+    mv "$fixture/explicit-url" "$done_doc"
+    git add -- "$done_doc"
+    git commit -qm 'record explicit PR URL'
+    attest_pr "$(git rev-parse HEAD)"
+    : > "$LIFE_CALLS"
+    "$ROOT/scripts/lifecycle-status.sh" --doc "$repo/$done_doc" --check --verify-evidence \
+      > "$fixture/out" 2>&1 || fail "explicit PR attestation changed: $(cat "$fixture/out")"
+    grep -Fq "attested head $(git rev-parse HEAD)" "$fixture/out" || fail 'explicit PR URL did not attest via its existing path'
+    if grep -q '^api repos/owner/repo/pulls --method GET ' "$LIFE_CALLS"; then fail 'explicit PR URL triggered PR discovery'; fi
+
+    git checkout -q feature
+    attest_pr "$head"
+    for candidate in '[]' '[.[0], (.[0] | .number=3)]' '[.[0], {}]' '[range(100) | {}]'; do
+      jq -s "$candidate" "$LIFE_PR_JSON" > "$LIFE_PULLS_JSON"
+      attest_case NEEDS-REVIEW '(PR listing|same-repo)' close-out
+      if grep -Eq '^issue list |/actions/|/pulls/[0-9]' "$LIFE_CALLS"; then fail 'unresolved PR listing reached attestation'; fi
+    done
+    attest_pr "$head" ffffffffffffffffffffffffffffffffffffffff
+    attest_case UNVERIFIED 'run git fetch origin ffffffffffffffffffffffffffffffffffffffff' close-out
+  fi
+
+  attest_pr "$head"
+  jq -s '[.[0], (.[0] | .number=3 | .head.repo.full_name="fork/repo"),
+    (.[0] | .number=4 | .base.ref="another-base"),
+    (.[0] | .number=5 | .state="closed"),
+    (.[0] | .number=6 | .head.repo=null)]' "$LIFE_PR_JSON" > "$LIFE_PULLS_JSON"
+  attest_case READY "attested head $head" close-out
+  jq '.data.repository.issue |= (.state="CLOSED" | .comments.nodes += [{
+    id:"comment-3",fullDatabaseId:"3",createdAt:"2026-01-01T00:00:00Z",lastEditedAt:null,
+    author:{login:"owner"},body:"agentic-flow-transition: v=1; id=attest-fixture/alpha/3/close; event=close; from=closing; role=approver; head=none"
+  }])' "$LIFE_COMMENTS_JSON" > "$fixture/closed"
+  mv "$fixture/closed" "$LIFE_COMMENTS_JSON"
+  LIFE_ISSUE_STATE=CLOSED
+  for phase in open merged; do
+    if [ "$phase" = merged ]; then
+      git branch -f "$base" "$head"
+      jq -s '.[0].state="closed" | .[0].merged_at="2026-01-02T00:00:00Z"' "$LIFE_PR_JSON" > "$LIFE_PULLS_JSON"
+    fi
+    attest_case READY "attested head $head" pre-merge
+  done
+)
+close_out_attestation_tests main || fail 'main close-out attestation regressions failed'
+close_out_attestation_tests phase-x || fail 'stacked close-out attestation regressions failed'

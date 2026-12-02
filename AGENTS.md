@@ -15,6 +15,11 @@ Implement the GitHub issues generated from an approved plan. Each issue is one
 or Feature doc (`docs/inprogress/<doc>.md`). The brief contains the *approach* — files,
 order, edge cases — not finished code. Read the brief for the step before writing code.
 
+Executor and reviewer station profiles deny `ship` and `approver-ship`. Shipping
+permissions in the project config affect only Claude's interactive project policy. The
+authorized planner can merge into the approved non-default base with `approver-ship`.
+The human merges default-branch PRs and runs `ship` when using human credentials.
+
 ## Required local tools
 
 - Required for this harness: `bash`, `make`, `git`, `jq`, `gh`.

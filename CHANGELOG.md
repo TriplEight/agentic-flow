@@ -10,6 +10,9 @@
 - `agentic-flow setup` chooses station assignments and defaults for new plans,
   offers station probes, and prints replay commands. Interactive init runs it at
   the target's Git top level.
+- `agentic-flow approver-ship` resumes after tracker close and can merge into the
+  approved non-default base when authorized. The local ledger limits requests to
+  one per PR and reports merge incidents on reruns. The human merges default-branch PRs.
 
 After the first upgrade from 0.21, rerun `scripts/agentic-flow upgrade` in a
 terminal to get the walk. If you edited `scripts/agentic-flow` and it has a merge

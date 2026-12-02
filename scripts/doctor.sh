@@ -183,9 +183,9 @@ if [ "$SCOPE" = repo ] || [ "$SCOPE" = all ]; then
   require_file Makefile
   require_file config/payload.tsv
   if "$ROOT/scripts/render-command-policy.sh" --check; then
-    ok "rendered command policy matches config/command-policy.tsv"
+    ok "rendered command policy matches the policy and lifts tables"
   else
-    fail "rendered command policy matches config/command-policy.tsv"
+    fail "rendered command policy matches the policy and lifts tables"
   fi
   warn 'Claude and OpenCode native command-policy matching was not probed on the executor host. Use scripts/agentic-flow doctor --stations on an authenticated host.'
   require_file .agentic-flow-review-policy

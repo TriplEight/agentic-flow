@@ -3,6 +3,8 @@ review.max_bounces	plan	int:1-5	2	bounces before a step escalates to a human
 review.block_at	plan	judgment|high|medium|low	medium	severity at which a review finding blocks
 andon.station-infrastructure	plan	hold|retry:1|retry:2|retry:3	hold	response to a pre-launch station infrastructure failure
 packet.word_limit	project	int:1500-6000	3000	maximum words in a station packet
+ship.push	project	human|approver	human	who pushes the plan branch
+ship.merge	project	human|approver	human	who merges PRs into non-default bases
 budget.fixtures.mode	project	stop|warn	stop	response to exceeding the fixture copy budget
 budget.wall.mode.ci	project	stop|warn	warn	response to exceeding the wall-time budget in CI
 budget.wall.mode.local	operator	stop|warn	warn	response to exceeding the local wall-time budget

@@ -191,7 +191,8 @@ make test                 # end of brief: full suite
 - **Memory:** pending
 - Close-out: `ship` finalizes Status and Tracker, sets TRIAGE to Done, and commits this
   document's move and the updated index before the first push. It opens the PR and
-  waits for CI. The reviewer runs `final-approve` to record the PR, head, and run attempt
-  on the tracking issue. `ship` verifies that evidence, closes the issue, and runs
+  waits for CI and attests the close-out commit. If attestation fails, the reviewer runs
+  `final-approve` to record the PR, head, and run attempt on the tracking issue.
+  `ship` verifies the evidence, closes the issue, and runs
   the pre-merge check before the human merges. If a closer command is unavailable,
   commit the staged close-out and rerun `ship`.

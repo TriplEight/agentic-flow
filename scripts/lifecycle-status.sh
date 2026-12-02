@@ -416,12 +416,50 @@ review_pr_head() { # <tmp> <repo> <number> <branch> <base>
   fi
 }
 
+attest_final_approval_pr() { # <repo> <tmp> <approved branch> <approved base>
+  local repo=$1 tmp=$2 branch=$3 base=$4 pr number head base_sha range_base
+  if ! bounded_gh "$tmp/pulls" api "repos/$repo/pulls" --method GET \
+      -f state=all -f "head=${repo%%/*}:$branch" -f "base=$base" -F per_page=100; then
+    echo 'PR listing unavailable'; return 1
+  fi
+  if ! pr=$(jq -ser --arg repo "$repo" --arg branch "$branch" --arg base "$base" '
+    def merged_at: type=="string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$");
+    def valid_entry:
+      type=="object" and (.head.ref | type=="string") and (.base.ref | type=="string") and
+      (.base.repo.full_name | type=="string") and
+      (.head | has("repo") and (.repo==null or (.repo.full_name | type=="string"))) and
+      (.state=="open" or (.state=="closed" and has("merged_at") and (.merged_at | .==null or merged_at)));
+    select(length==1) | .[0] |
+    select(type=="array" and length<100 and all(.[]; valid_entry)) |
+    map(select(.head.repo.full_name==$repo and .base.repo.full_name==$repo and
+      .head.ref==$branch and .base.ref==$base and
+      (.state=="open" or .merged_at!=null))) |
+    select(length==1) | .[0] |
+    select((.number | type=="number" and .>0 and .<10000000000 and floor==.) and
+      (.head.sha | type=="string" and test("^[a-f0-9]{40}$")) and
+      (.base.sha | type=="string" and test("^[a-f0-9]{40}$"))) |
+    [.number,.head.sha,.base.sha] | @tsv' "$tmp/pulls" 2>/dev/null); then
+    echo 'PR listing must resolve exactly one same-repo open or merged PR with a valid head and base SHA'; return 1
+  fi
+  IFS=$'\t' read -r number head base_sha <<< "$pr"
+  if ! git -C "$ROOT" cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
+    echo "PR base SHA $base_sha unavailable locally; run git fetch origin $base_sha"; return 1
+  fi
+  if ! git -C "$ROOT" cat-file -e "${head}^{commit}" 2>/dev/null; then
+    echo "PR head SHA $head unavailable locally; run git fetch origin pull/$number/head"; return 1
+  fi
+  if ! range_base=$(git -C "$ROOT" merge-base "$base_sha" "$head"); then
+    echo 'PR base and head have no local merge base; check history and run git fetch origin'; return 1
+  fi
+  close_out_attest "$repo" "$head" "$tmp" "$range_base" single-commit
+}
+
 verify_evidence() { # <tracking-url> <pr-url or source> <tracking-body> <topology> <doc>
   local tracking=$1 pr_url=$2 tracking_body=$3 topology=$4 doc=$5 repo workflow pr_number issue_number owner name \
     tmp pr_json comments_json run_json head query nodes id dbid body marker edited \
     selected_id="" selected_dbid="" selected_marker="" selected_edited="" selected_author="" \
     null_index run_id live_attempt conclusion run_repo run_path run_head normalized step_id \
-    pr_source=$2 pr_branch pr_base pr_spec selected_pr="" verdict_logins author
+    pr_source=$2 pr_branch pr_base pr_spec selected_pr="" verdict_logins author attest_base attestation_reason=""
   evidence_status=UNVERIFIED
   evidence_reason='external evidence unresolved'
   # shellcheck disable=SC1091 # The library is resolved from the installed script root.
@@ -471,18 +509,35 @@ verify_evidence() { # <tracking-url> <pr-url or source> <tracking-body> <topolog
   if [ "${review_source:-}" = source=close-out-attestation ]; then
     # shellcheck disable=SC1091
     . "$SCRIPT_ROOT/scripts/lib/close-out-attestation.sh"
-    local attestation_reason
-    if [ "$pr_source" != source=final-approval ]; then
-      if close_out_attest "$repo" "$head" "$tmp" > "$tmp/attestation" 2>&1; then
-        evidence_status=READY
-        evidence_reason=$(cat "$tmp/attestation")
-        rm -rf "$tmp"; return
+    if {
+      if [ "$pr_source" = source=final-approval ]; then
+        attest_final_approval_pr "$repo" "$tmp" "$pr_branch" "$pr_base"
+      else
+        attest_base=$(git -C "$ROOT" merge-base main "$head") &&
+          close_out_attest "$repo" "$head" "$tmp" "$attest_base"
       fi
-      attestation_reason=$(cat "$tmp/attestation")
-      printf 'NEEDS-REVIEW %s\n' "$attestation_reason"
-      # Existing final-head evidence remains the fallback, with its original checks.
-      evidence_status=UNVERIFIED evidence_reason='external evidence unresolved'
+    } > "$tmp/attestation" 2>&1; then
+      evidence_status=READY
+      if [ "$pr_source" = source=final-approval ]; then
+        sed '$d' "$tmp/attestation"
+        evidence_reason=$(tail -n 1 "$tmp/attestation")
+      else
+        evidence_reason=$(cat "$tmp/attestation")
+      fi
+      rm -rf "$tmp"; return
     fi
+    if [ "$pr_source" = source=final-approval ]; then
+      attestation_reason=$(sed '/^EVIDENCE /d; /^$/d' "$tmp/attestation")
+      if [ -z "$attestation_reason" ] && [ "$evidence_reason" != 'external evidence unresolved' ]; then
+        attestation_reason=$evidence_reason
+      fi
+      attestation_reason=${attestation_reason:-close-out attestation failed}
+      printf 'NEEDS-REVIEW %s\n' "$attestation_reason"
+    else
+      printf 'NEEDS-REVIEW %s\n' "$(cat "$tmp/attestation")"
+    fi
+    # Existing final-head evidence remains the fallback, with its original checks.
+    evidence_status=UNVERIFIED evidence_reason='external evidence unresolved'
   fi
   # shellcheck disable=SC2016 # GraphQL variables belong in the literal query.
   query='query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issue(number:$number){body comments(first:100){pageInfo{hasNextPage endCursor} nodes{id fullDatabaseId body author{login __typename} createdAt lastEditedAt}}}}}'
@@ -583,8 +638,10 @@ verify_evidence() { # <tracking-url> <pr-url or source> <tracking-body> <topolog
   if [ "$evidence_reason" != 'external evidence unresolved' ]; then rm -rf "$tmp"; return; fi
   if [ -z "$selected_id" ]; then
     if [ "$pr_source" = source=final-approval ]; then
-      printf 'NEEDS-REVIEW Tracking issue has no final approval for a current PR head\n'
-      unverified_evidence 'Tracking issue has no final approval for a current PR head'
+      if [ -z "$attestation_reason" ]; then
+        printf 'NEEDS-REVIEW Tracking issue has no final approval for a current PR head\n'
+      fi
+      unverified_evidence "${attestation_reason%%$'\n'*}${attestation_reason:+. }Tracking issue has no final approval for a current PR head"
     else
       unverified_evidence "Tracking issue has no approval for PR head $head"
     fi

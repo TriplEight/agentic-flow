@@ -765,6 +765,74 @@ for setup_path in scripts/agentic-flow ./scripts/agentic-flow agentic-flow; do
 done
 AGENTIC_PROJECT_ROOT="$ROOT" "$ROOT/scripts/render-command-policy.sh" --check ||
   fail 'setup policy is missing from the rendered native rules'
+
+(
+  policy="$TMP/shipping-policy"
+  mkdir -p "$policy"/{.claude,.opencode/agent,config/stations}
+  cd "$policy"
+  git init -q
+  for file in config/{config-keys,command-policy,command-policy-lifts}.tsv \
+      config/stations/{command-policy.rules,claude.settings.json,opencode.json} \
+      .claude/settings.json .opencode/agent/code-reviewer.md; do
+    cat "$ROOT/$file" > "$file"
+  done
+  for key in ship.push ship.merge; do
+    [ "$("$ROOT/scripts/agentic-flow" config get "$key")" = human ] || fail "$key default is not human"
+  done
+  . "$ROOT/scripts/lib/probe.sh"
+  command_policy_load config/command-policy.tsv || fail 'could not load shipping policy'
+  shipping=$(jq -c '[.[] | select(test(" (approver-)?ship$"))]' <<< "$COMMAND_POLICY_PREFIXES")
+  [ "$(jq '[.[]|select(endswith(" approver-ship"))] | length' <<< "$shipping")" -eq 6 ] ||
+    fail 'built-in approver-ship forms are incomplete'
+  canaries="$ROOT/config/stations/command-policy-probes.txt"
+  while IFS= read -r prefix; do
+    awk -v prefix="$prefix" 'index($0, prefix " ")==1 {found=1} END {exit !found}' "$canaries" ||
+      fail "canary omitted $prefix"
+  done < <(jq -r '.[]' <<< "$shipping")
+  check_project_shipping() {
+    jq -e --argjson shipping "$shipping" --argjson lifted "$1" '
+      .permissions.deny as $deny | all($shipping[];
+        . as $prefix | ($deny | index("Bash(" + $prefix + ":*)") != null) ==
+          ($lifted | not or ($prefix | endswith(" approver-ship") | not)))' .claude/settings.json >/dev/null
+  }
+  check_project_shipping false || fail 'Claude project default shipping denies are incomplete'
+  AGENTIC_PROJECT_ROOT="$policy" "$ROOT/scripts/render-command-policy.sh" --check ||
+    fail 'default shipping policy differs from the shipped rules'
+  for key in ship.push ship.merge; do
+    "$ROOT/scripts/agentic-flow" config set "$key" approver || fail "could not set $key"
+    check_project_shipping true || fail "$key did not lift just approver-ship in the Claude project"
+    for file in config/stations/{command-policy.rules,claude.settings.json,opencode.json} .opencode/agent/code-reviewer.md; do
+      cmp -s "$file" "$ROOT/$file" || fail "$key changed $file"
+    done
+    probe_claude_project_cases "$policy" "$canaries" > filtered || fail 'could not resolve project canaries'
+    if grep -Fq ' approver-ship ' filtered || ! grep -Fq ' ship ' filtered; then
+      fail 'interactive Claude canaries did not respect just the approver-ship lift'
+    fi
+    "$ROOT/scripts/agentic-flow" config unset "$key" || fail "could not unset $key"
+    cmp -s .claude/settings.json "$ROOT/.claude/settings.json" || fail "unsetting $key did not restore the default rules"
+  done
+
+  for invalid in 'scripts/agentic-flow approver-ship|ship.unknown=approver|unknown lift key' \
+      'scripts/agentic-flow approver-ship|ship.push=invalid|invalid lift value' \
+      'scripts/agentic-flow approver-ship|review.block_at=high|must have project tier' \
+      'rtk proxy ./scripts/agentic-flow ship|ship.push=approver|ship policy cannot be lifted'; do
+    IFS='|' read -r prefix condition diagnostic <<< "$invalid"
+    cat "$ROOT/config/command-policy-lifts.tsv" > config/command-policy-lifts.tsv
+    printf '%s\t%s\n' "$prefix" "$condition" >> config/command-policy-lifts.tsv
+    if AGENTIC_PROJECT_ROOT="$policy" "$ROOT/scripts/render-command-policy.sh" > report 2>&1 ||
+       ! grep -Fq "$diagnostic" report; then
+      fail "command policy did not reject: $invalid"
+    fi
+    cmp -s .claude/settings.json "$ROOT/.claude/settings.json" || fail 'invalid lift changed the Claude project'
+  done
+  cat "$ROOT/config/command-policy-lifts.tsv" > config/command-policy-lifts.tsv
+  printf 'fixture absent prefix\tship.push=approver\n' >> config/command-policy-lifts.tsv
+  if AGENTIC_PROJECT_ROOT="$policy" "$ROOT/scripts/render-command-policy.sh" --check > report 2>&1 ||
+     ! grep -Fq 'prefixes absent' report || ! grep -Fxq 'fixture absent prefix' report; then
+    fail 'command policy did not diagnose an orphaned lift'
+  fi
+)
+
 PATH="$STEP_HOOK_GH:$PATH" must_block "$STEP_HOOK" 'gh issue close 1'
 PATH="$STEP_HOOK_GH:$PATH" must_block "$STEP_HOOK" 'gh issue reopen 1'
 PATH="$STEP_HOOK_GH:$PATH" STEP_HOOK_GH_FAIL=1 must_block "$STEP_HOOK" 'gh issue close 1'

@@ -10,6 +10,7 @@ setup_scenarios() (
   local bin log="$TMP/setup.log" scope='Station assignment scope' executor='executor CLI (' reviewer='reviewer CLI ('
   local bounces='review.max_bounces —' block_at='review.block_at —' andon='andon.station-infrastructure —'
   local extra='fixture.plan_default —' probe='Run the station probes now?' status before cli phase
+  local push='ship.push —' merge='ship.merge —'
   local -a replay
   export XDG_CONFIG_HOME="$TMP/setup-operator" SETUP_PROBE_LOG="$TMP/setup-probe.log"
   bin=$(path_without_tools "$TMP/setup-bin")
@@ -23,12 +24,18 @@ SH
   done
 
   setup_fixture() {
-    mkdir -p "$1/scripts/lib" "$1/config/stations"
+    local file
+    mkdir -p "$1"/{scripts/lib,config/stations,.claude,.opencode/agent}
     git -C "$1" init -q
     ln "$AGENTIC_FLOW_CLI" "$1/scripts/agentic-flow"
+    ln "$ROOT/scripts/render-command-policy.sh" "$1/scripts/"
     ln "$ROOT"/scripts/lib/{roles.sh,setup.sh,config.sh,config-data.pl,probe.sh,launch.sh,ledger.sh,command-policy.sh} "$1/scripts/lib/"
     ln "$ROOT/config/roles.tsv" "$1/config/"
     ln "$ROOT"/config/stations/{claude.settings.json,codex.config.toml,opencode.json} "$1/config/stations/"
+    for file in config/{command-policy,command-policy-lifts}.tsv config/stations/command-policy.rules \
+        .claude/settings.json .opencode/agent/code-reviewer.md; do
+      cat "$ROOT/$file" > "$1/$file"
+    done
     cat "$ROOT/config/config-keys.tsv" > "$1/config/config-keys.tsv"
     printf 'fixture.plan_default\tplan\tint:1-3\t1\tfixture default\n' >> "$1/config/config-keys.tsv"
     (cd "$1" && scripts/agentic-flow config init --missing)
@@ -50,11 +57,15 @@ SH
   assert_no_file .agentic-flow-roles
 
   setup_terminal "$scope" p "$executor" codex "$reviewer" claude \
-    "$bounces" 9 "$bounces" 3 "$block_at" '' "$andon" '' "$extra" 2 "$probe" n ||
+    "$bounces" 9 "$bounces" 3 "$block_at" '' "$andon" '' "$extra" 2 "$push" approver "$merge" '' "$probe" n ||
     { cat "$log" >&2; fail 'setup did not finish after correcting an invalid plan default'; }
   grep -Fq '[p]roject / [o]perator' "$log" && grep -Fq 'invalid value for review.max_bounces' "$log" &&
     grep -Fxq 'review.max_bounces=3' .agentic-flow/config &&
     grep -Fxq 'fixture.plan_default=2' .agentic-flow/config &&
+    grep -Fxq 'ship.push=approver' .agentic-flow/config &&
+    grep -Fq 'Shipping permissions' "$log" && grep -Fq 'uses the values on the default branch' "$log" &&
+    jq -e 'all(.permissions.deny[]; contains(" approver-ship") | not)' .claude/settings.json >/dev/null &&
+    jq -e 'any(.permissions.deny[]; contains(" approver-ship"))' config/stations/claude.settings.json >/dev/null &&
     git diff --cached --name-only | grep -Fxq .agentic-flow-roles ||
     fail 'setup did not validate, write and stage the selected defaults'
   if grep -E 'CLI \([^)]*opencode' "$log"; then fail 'setup offered an absent CLI'; fi
@@ -64,11 +75,13 @@ SH
     while IFS=' ' read -r -a replay; do "${replay[@]}"; done \
       < <(tr -d '\r' < "$log" | sed -n '/^scripts\/agentic-flow /p')
     cmp -s .agentic-flow-roles "$TMP/setup-project/.agentic-flow-roles" &&
-      cmp -s .agentic-flow/config "$TMP/setup-project/.agentic-flow/config"
+      cmp -s .agentic-flow/config "$TMP/setup-project/.agentic-flow/config" &&
+      cmp -s .claude/settings.json "$TMP/setup-project/.claude/settings.json"
   ) || fail 'setup replay commands did not reproduce the same roles and config'
 
   scripts/agentic-flow roles set reviewer claude --scope operator
-  setup_terminal "$scope" p "$executor" '' "$reviewer" codex "$bounces" '' "$block_at" '' "$andon" '' "$extra" '' "$probe" n ||
+  setup_terminal "$scope" p "$executor" '' "$reviewer" codex \
+    "$bounces" '' "$block_at" '' "$andon" '' "$extra" '' "$push" '' "$merge" '' "$probe" n ||
     { cat "$log" >&2; fail 'project setup failed with an operator override'; }
   git show :.agentic-flow-roles | grep -Fq $'reviewer\tcodex\t' &&
     scripts/agentic-flow roles --json | jq -e 'any(.[]; .station=="reviewer" and .cli=="claude" and .layer=="operator")' >/dev/null &&
@@ -78,13 +91,14 @@ SH
 
   before=$(cksum .agentic-flow-roles .agentic-flow/config)
   setup_terminal "$scope" p "$executor" '' 'reviewer CLI (manual|claude|codex) [codex]' '' \
-    "$bounces" '' "$block_at" '' "$andon" '' "$extra" '' "$probe" n ||
+    "$bounces" '' "$block_at" '' "$andon" '' "$extra" '' "$push" '' "$merge" '' "$probe" n ||
     { cat "$log" >&2; fail 'setup did not default to the selected scope row'; }
   [ "$before" = "$(cksum .agentic-flow-roles .agentic-flow/config)" ] ||
     fail 'accepting defaults changed project settings'
 
   status=0
-  setup_terminal "$scope" o "$executor" claude "$reviewer" '' "$bounces" '' "$block_at" '' "$andon" '' "$extra" '' "$probe" Y ||
+  setup_terminal "$scope" o "$executor" claude "$reviewer" '' \
+    "$bounces" '' "$block_at" '' "$andon" '' "$extra" '' "$push" '' "$merge" '' "$probe" Y ||
     status=$?
   [ "$status" -eq 1 ] && grep -Fxq 'claude --version' "$SETUP_PROBE_LOG" &&
     grep -Fq 'reviewer (claude, station): launcher fingerprint failed' "$log" &&
@@ -97,7 +111,7 @@ SH
   setup_fixture "$TMP/setup-local"
   cd "$TMP/setup-local"
   setup_terminal "$scope" o "$scope" '' "$executor" claude "$reviewer" manual \
-    "$bounces" '' "$block_at" '' "$andon" '' "$extra" '' "$probe" n ||
+    "$bounces" '' "$block_at" '' "$andon" '' "$extra" '' "$push" '' "$merge" '' "$probe" n ||
     { cat "$log" >&2; fail 'setup could not assign project stations without an origin'; }
   if grep -Fq '[o]perator' "$log"; then fail 'setup offered operator scope without a GitHub origin'; fi
   git diff --cached --name-only | grep -Fxq .agentic-flow-roles ||
@@ -149,7 +163,7 @@ SH
   (
     cd "$independent/subdir"
     pty_answers env "PATH=$bin" local-agentic-flow setup -- "$scope" '' "$executor" claude "$reviewer" manual \
-      "$bounces" 4 "$block_at" '' "$andon" '' "$extra" '' "$probe" n > "$log" 2>&1
+      "$bounces" 4 "$block_at" '' "$andon" '' "$extra" '' "$push" '' "$merge" '' "$probe" n > "$log" 2>&1
   ) || { cat "$log" >&2; fail 'setup could not resolve its PATH symlink inside a separate Git project'; }
   grep -Fq "Equivalent commands (run from $independent)" "$log" &&
     grep -Fxq 'review.max_bounces=4' "$independent/.agentic-flow/config" &&
@@ -1341,6 +1355,36 @@ if [ -f "$ROOT/scripts/export.sh" ]; then
       || fail 'adopter twin overwrite failed for an unrelated reason'
     git checkout -- Makefile
     adopter_twin_preserved
+  )
+  adopter_twin_build
+  (
+    cd "$ADOPTER_TWIN"
+    customize_pre_shipping_policy "$ADOPTER_TWIN"
+    rm config/command-policy-lifts.tsv
+    before=$(cksum config/command-policy.tsv config/stations/{command-policy.rules,claude.settings.json,opencode.json})
+    scripts/agentic-flow upgrade --yes > "$TMP/shipping-upgrade.out" 2>&1 ||
+      { cat "$TMP/shipping-upgrade.out" >&2; fail 'customized shipping policy upgrade failed'; }
+    [ "$before" = "$(cksum config/command-policy.tsv config/stations/{command-policy.rules,claude.settings.json,opencode.json})" ] ||
+      fail 'upgrade overwrote the custom policy or stale station profiles'
+    cmp -s config/command-policy-lifts.tsv "$ROOT/config/command-policy-lifts.tsv" ||
+      fail 'upgrade did not install shipping lifts'
+    for key in ship.push ship.merge; do
+      grep -Fxq "#$key=human" .agentic-flow/config || fail "upgrade omitted the safe default for $key"
+    done
+    for file in config/command-policy.tsv config/stations/{command-policy.rules,claude.settings.json,opencode.json}; do
+      assert_file "$file.agentic-new"
+    done
+    before=$(cksum .agentic-flow-candidate-version config/command-policy.tsv.agentic-new)
+    if ! scripts/render-command-policy.sh || ! scripts/render-command-policy.sh --check; then
+      fail 'could not render the preserved policy with shipping denies'
+    fi
+    for file in config/stations/{command-policy.rules,claude.settings.json,opencode.json} .opencode/agent/code-reviewer.md; do
+      if ! grep -Fq ' approver-ship' "$file" || ! grep -Fq 'fixture protected' "$file"; then
+        fail "render failed to include both shipping and custom denies in $file"
+      fi
+    done
+    [ "$before" = "$(cksum .agentic-flow-candidate-version config/command-policy.tsv.agentic-new)" ] ||
+      fail 'render acknowledged the pending shipping upgrade'
   )
   adopter_twin_build
   upgrade_walk_guard_scenarios

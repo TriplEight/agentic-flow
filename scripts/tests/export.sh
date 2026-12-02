@@ -418,7 +418,8 @@ SH
     kept_makefile_sum=$(cksum < "$target/Makefile")
     init_terminal -- "$claude_only" n "$claude" k "$makefile" k "$setup_scope" '' \
       'executor CLI (' manual 'reviewer CLI (' manual 'review.max_bounces —' '' \
-      'review.block_at —' '' 'andon.station-infrastructure —' '' 'Run the station probes now?' n
+      'review.block_at —' '' 'andon.station-infrastructure —' '' 'ship.push —' '' 'ship.merge —' '' \
+      'Run the station probes now?' n
     init_promoted
     grep -Fq 'Equivalent commands (run from' "$log" &&
       git -C "$target" show :.agentic-flow-roles | grep -Fq $'reviewer\tmanual\t' ||

@@ -60,12 +60,25 @@ identity_load() { # root role; 6 means absent, 5 means invalid configured identi
   [ -n "$IDENTITY_LOGIN" ] || { echo "no identity: $role" >&2; return 6; }
 }
 
-identity_token() ( # root role [--check]; subshell keeps secrets and trace state local
+identity_token() ( # root role [--check] [--ship-read|--contents-write]
   set +x
   set -o pipefail
-  local root=$1 role=$2 check=${3:-} repo key now header claims signing signature jwt request response
+  local root=$1 role=$2 check=false scope='' permissions repo key now header claims signing signature jwt request response
+  shift 2
   case "$role" in executor|reviewer|approver) ;; *) echo 'identity: unknown role' >&2; return 2 ;; esac
-  [ -z "$check" ] || [ "$check" = --check ] || return 2
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --check) [ "$check" = false ] || return 2; check=true ;;
+      --ship-read|--contents-write) [ "$role" = approver ] && [ -z "$scope" ] || return 2; scope=$1 ;;
+      *) return 2 ;;
+    esac
+    shift
+  done
+  case "$scope" in
+    --ship-read) permissions='{"issues":"read","pull_requests":"read","contents":"read","metadata":"read","actions":"read"}' ;;
+    --contents-write) permissions='{"issues":"write","pull_requests":"write","contents":"write","metadata":"read"}' ;;
+    '') permissions='{"issues":"write","pull_requests":"write","contents":"read","metadata":"read"}' ;;
+  esac
   identity_load "$root" "$role" || return $?
   repo=$(identity_repository "$root") || return 5
   case "$(uname -s)" in
@@ -90,7 +103,7 @@ identity_token() ( # root role [--check]; subshell keeps secrets and trace state
   signature=$(printf '%s' "$signing" | review_bounded openssl dgst -sha256 -sign <(printf '%s\n' "$key") 2>/dev/null | openssl base64 -A | tr '+/' '-_' | tr -d '=') || { echo 'identity: signing failed' >&2; return 5; }
   unset key
   jwt="$signing.$signature"
-  request=$(jq -nc --arg repo "${repo#*/}" '{repositories:[$repo],permissions:{issues:"write",pull_requests:"write",contents:"read",metadata:"read"}}') || return 5
+  request=$(jq -nc --arg repo "${repo#*/}" --argjson permissions "$permissions" '{repositories:[$repo],permissions:$permissions}') || return 5
   # curl config on stdin keeps the JWT out of argv. Disable user curl config,
   # redirects and retries; a failed mint must never use ambient gh credentials.
   response=$(printf 'header = "Authorization: Bearer %s"\n' "$jwt" |
@@ -103,13 +116,13 @@ identity_token() ( # root role [--check]; subshell keeps secrets and trace state
   unset jwt
   [ "${#response}" -le 65536 ] || { echo 'identity: oversized token response' >&2; return 5; }
   # Enforce least privilege on every mint, including the check-only command.
-  printf '%s' "$response" | jq -e --arg repo "$repo" '
+  printf '%s' "$response" | jq -e --arg repo "$repo" --argjson permissions "$permissions" '
     (.token | type == "string" and length > 0 and (test("[\\r\\n]") | not)) and
     (.expires_at | fromdateiso8601) > now and
-    .permissions == {issues:"write",pull_requests:"write",contents:"read",metadata:"read"} and
+    .permissions == $permissions and
     (.repositories | type == "array" and length == 1) and
     (.repositories[0].full_name | ascii_downcase) == ($repo | ascii_downcase)
   ' >/dev/null 2>&1 || { echo 'identity: invalid token response or scope' >&2; return 5; }
-  [ "$check" != --check ] || return 0
+  [ "$check" = false ] || return 0
   printf '%s' "$response" | jq -r '.token'
 )

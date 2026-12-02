@@ -1,0 +1,13 @@
+prefix	lift
+scripts/agentic-flow approver-ship	ship.push=approver
+scripts/agentic-flow approver-ship	ship.merge=approver
+./scripts/agentic-flow approver-ship	ship.push=approver
+./scripts/agentic-flow approver-ship	ship.merge=approver
+agentic-flow approver-ship	ship.push=approver
+agentic-flow approver-ship	ship.merge=approver
+rtk proxy scripts/agentic-flow approver-ship	ship.push=approver
+rtk proxy scripts/agentic-flow approver-ship	ship.merge=approver
+rtk proxy ./scripts/agentic-flow approver-ship	ship.push=approver
+rtk proxy ./scripts/agentic-flow approver-ship	ship.merge=approver
+rtk proxy agentic-flow approver-ship	ship.push=approver
+rtk proxy agentic-flow approver-ship	ship.merge=approver

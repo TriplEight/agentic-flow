@@ -129,6 +129,7 @@ TRIAGE header. Don't edit between the markers by hand.
 | feature-progressive-assurance-profiles | Feature | 🕰️ Superseded | done |
 | feature-review-followups-186 | Feature | ✅ Done | done |
 | feature-setup-upgrade-wizard | Feature | ✅ Done | done |
+| feature-ship-automation | Feature | ✅ Done | done |
 | feature-station-hardening | Feature | ✅ Done | done |
 | feature-test-streamlining | Feature | ✅ Done | done |
 | feature-uninstall | Feature | ✅ Done | done |

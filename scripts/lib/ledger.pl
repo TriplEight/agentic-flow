@@ -229,9 +229,24 @@ sub validate {
     required($r,qw(plan host previous_host run)); string($r->{host},256) && $r->{host}=~/^[a-f0-9]{12}$/ && string($r->{previous_host},256) && $r->{previous_host}=~/^[a-f0-9]{12}$/ && string($r->{run},512) && $r->{run}=~m{^\Q$plan\E/controller/[1-9][0-9]*-[0-9]+$} or fail('invalid takeover');
   } else {
     required($r,qw(plan ship)); identifier($r->{ship}) or fail('invalid ship id');
+    if (exists($r->{merge})) {
+      my $merge=$r->{merge};
+      object($merge) && member($merge->{event},qw(attempt result)) &&
+        integer($merge->{pr},1) && identifier($merge->{invocation}) &&
+        $merge->{invocation} !~ /[[:cntrl:]]/ or fail('invalid merge record');
+      if ($merge->{event} eq 'attempt') {
+        result_keys($merge,'merge attempt',qw(event pr head base invocation));
+        sha($merge->{head},40) && length($merge->{head})==40 &&
+          string($merge->{base},1024) && length($merge->{base}) &&
+          $merge->{base} !~ /[[:cntrl:]]/ or fail('invalid merge head/base');
+      } else {
+        result_keys($merge,'merge result',qw(event pr outcome invocation));
+        member($merge->{outcome},qw(merged incident)) or fail('invalid merge outcome');
+      }
+    }
   }
 }
-sub empty_state { return {runs=>{},chains=>{},generations=>{},holds=>{},ships=>{},records=>[]}; }
+sub empty_state { return {runs=>{},chains=>{},generations=>{},holds=>{},ships=>{},merges=>{},records=>[]}; }
 sub terminal { my ($run)=@_; return scalar grep { member($_->{exit},0,3,4,7) } @{$run->{handoffs}}; }
 sub generation {
   my ($state,$prefix)=@_; return 1+($state->{generations}{$prefix}//0);
@@ -269,6 +284,16 @@ sub apply_record {
     # Ownership audit and unowned salvage never create a station run.
   } elsif ($k eq 'ship') {
     !exists($state->{ships}{$r->{ship}}) or fail('duplicate ship'); $state->{ships}{$r->{ship}}=$r;
+    if (my $merge=$r->{merge}) {
+      my $pr=$merge->{pr}; my $previous=$state->{merges}{$pr};
+      if ($merge->{event} eq 'attempt') {
+        !$previous or fail("duplicate merge attempt for PR #$pr");
+        $state->{merges}{$pr}={attempt=>$merge};
+      } else {
+        $previous && !$previous->{result} or fail("merge result requires an unresolved attempt for PR #$pr");
+        $previous->{result}=$merge;
+      }
+    }
   } else {
     my $run=$state->{runs}{$id}; $run or fail('record has no intent');
     my $c=$state->{chains}{$run->{intent}{chain}};
@@ -673,7 +698,7 @@ sub plan_metrics {
   my %andon; my %station_andon; my $ships=0;
   for my $r (@{$state->{records}}) {
     next unless $r->{kind} =~ /^(hold|decision|ship)$/ && within($r->{at},$since);
-    $ships++ if $r->{kind} eq 'ship';
+    $ships++ if $r->{kind} eq 'ship' && !exists($r->{merge});
     my $reason;
     $reason=$r->{reason} if $r->{kind} eq 'hold';
     $reason=$r->{reason}//'ask' if $r->{kind} eq 'decision' && $r->{action} eq 'ask';
