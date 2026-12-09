@@ -2020,9 +2020,21 @@ invalid_tokens=$(printf '%s\n%s\n%s\n' '${{ matrix.node }}' '{project_name}' \
 ! grep -Eq "$TOKEN_RE" <<< "$invalid_tokens" \
   || fail "TOKEN_RE accepted invalid placeholder fixtures"
 # The same race hides in any shell file: no printf/echo may feed a quiet or first-match grep.
-race_re='(printf|echo)\b[^|]*\|[[:space:]]*(LC_ALL=C[[:space:]]+)?grep\b.*[[:space:]](-[A-Za-z]*q|--quiet|--silent|-m)'
-race_hit=$(find "$ROOT/scripts" -path "$ROOT/scripts/tests/fixtures" -prune -o -name '*.sh' -print \
-  | LC_ALL=C sort | xargs grep -HnE "$race_re" || true)
+# Frozen fixtures copy old releases byte for byte, so each one is exempt by path.
+race_re='(printf|echo)[[:space:]][^|]*\|[[:space:]]*(LC_ALL=C[[:space:]]+)?grep[[:space:]](.*[[:space:]])?(-[A-Za-z]*q|--quiet|--silent|-m)'
+race_frozen="$ROOT/scripts/tests/fixtures/stations/journal-0.21.0.sh"
+race_hit=$(find "$ROOT/scripts" -type f | LC_ALL=C sort | while IFS= read -r race_file; do
+  [ "$race_file" != "$race_frozen" ] || continue
+  case $race_file in
+    *.sh) ;;
+    *)
+      race_first=
+      IFS= read -r race_first < "$race_file" || true
+      case $race_first in '#!'*bash*|'#!/bin/sh'*|'#!'*' sh'*) ;; *) continue ;; esac
+      ;;
+  esac
+  grep -HnE "$race_re" "$race_file" || true
+done)
 [ -z "$race_hit" ] || fail "printf piped into grep -q races under pipefail: $race_hit"
 
 grep -Eq '^ADOPTION\.md[[:space:]]+ADOPTION\.md[[:space:]]+core[[:space:]]+preserve[[:space:]]+export$' \
