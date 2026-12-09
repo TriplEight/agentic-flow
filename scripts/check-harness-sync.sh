@@ -87,7 +87,7 @@ normalize_headings() { # <file>
 }
 
 is_declared_exception() { # <file> <side> <heading>
-  printf '%s\n' "$EXCEPTIONS" | grep -Fxq "$1|$2|$3"
+  grep -Fxq "$1|$2|$3" <<< "$EXCEPTIONS"
 }
 
 check_pair() { # <root-relative file> <template file>

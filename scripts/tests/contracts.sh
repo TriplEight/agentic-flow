@@ -1249,10 +1249,10 @@ SH
   # lets the subshell finish and exit cleanly before anything greps it.
   CEILING_FIXTURE="$TMP/ceiling-fixture"
   scaffold_ceiling_out=$(run_ceiling_snippet "$CEILING_FIXTURE" yes)
-  printf '%s\n' "$scaffold_ceiling_out" | grep -q "planner static role bundle exceeds" \
+  grep -q "planner static role bundle exceeds" <<< "$scaffold_ceiling_out" \
     || fail "role-bundle ceiling did not fire for an oversized CLAUDE.md inside the scaffold repo"
   exported_ceiling_out=$(run_ceiling_snippet "$CEILING_FIXTURE" no)
-  printf '%s\n' "$exported_ceiling_out" | grep -q "planner static role bundle exceeds" \
+  grep -q "planner static role bundle exceeds" <<< "$exported_ceiling_out" \
     && fail "role-bundle ceiling fired in an exported project (scripts/export.sh absent) — adopters must be allowed real project content of any size"
   rm -rf "$CEILING_FIXTURE"
 fi
@@ -1473,9 +1473,9 @@ workflow_reject() { # <description> <expected diagnostic>
   local output status=0
   output=$(workflow_load "$WORKFLOW_FIX" 2>&1) || status=$?
   [ "$status" -ne 0 ] || fail "workflow accepted $1"
-  printf '%s\n' "$output" | grep -Eq 'workflow.tsv:[0-9]+:' \
+  grep -Eq 'workflow.tsv:[0-9]+:' <<< "$output" \
     || fail "workflow diagnostic omitted file and line: $output"
-  printf '%s\n' "$output" | grep -Fq "$2" || fail "workflow diagnostic: $output"
+  grep -Fq "$2" <<< "$output" || fail "workflow diagnostic: $output"
 }
 for defect in spaces trailing unknown-label duplicate unreachable missing-state self-loop role requirement; do
   case "$defect" in
@@ -2058,6 +2058,11 @@ invalid_tokens=$(printf '%s\n%s\n%s\n' '${{ matrix.node }}' '{project_name}' \
   "$(printf '{%sproject-name}%s' '{' '}')")
 ! grep -Eq "$TOKEN_RE" <<< "$invalid_tokens" \
   || fail "TOKEN_RE accepted invalid placeholder fixtures"
+# The same race hides in any shell file: no printf/echo may feed a quiet or first-match grep.
+race_re='(printf|echo)\b[^|]*\|[[:space:]]*(LC_ALL=C[[:space:]]+)?grep\b.*[[:space:]](-[A-Za-z]*q|--quiet|--silent|-m)'
+race_hit=$(find "$ROOT/scripts" -path "$ROOT/scripts/tests/fixtures" -prune -o -name '*.sh' -print \
+  | LC_ALL=C sort | xargs grep -HnE "$race_re" || true)
+[ -z "$race_hit" ] || fail "printf piped into grep -q races under pipefail: $race_hit"
 
 grep -Eq '^ADOPTION\.md[[:space:]]+ADOPTION\.md[[:space:]]+core[[:space:]]+preserve[[:space:]]+export$' \
   "$ROOT/config/payload.tsv" \
@@ -2230,11 +2235,11 @@ ensemble_block=$(awk '
   inblock { print }
 ' "$ROOT/METHODOLOGY.md")
 [ -n "$ensemble_block" ] || fail "METHODOLOGY.md §8 has no multi-reviewer ensemble entry"
-printf '%s' "$ensemble_block" | grep -qi 'not a vote' \
+grep -qi 'not a vote' <<< "$ensemble_block" \
   || fail "the ensemble entry does not say aggregation is not a vote"
-printf '%s' "$ensemble_block" | grep -qi 'blind spot' \
+grep -qi 'blind spot' <<< "$ensemble_block" \
   || fail "the ensemble entry does not name the correlated-blind-spot failure mode"
-printf '%s' "$ensemble_block" | grep -q 'sev:' \
+grep -q 'sev:' <<< "$ensemble_block" \
   && fail "the ensemble entry restates the severity labels instead of routing to METHODOLOGY.md §5"
 
 # Legacy hook scripts remain in the payload for adopters pending migration.

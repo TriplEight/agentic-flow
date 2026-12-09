@@ -552,6 +552,7 @@ must_block	"$PWD/scripts/hooks/block-push.sh" 'git push'
 must_block	"$PWD/scripts/hooks/require-step-comment.sh" 'gh issue edit 1 --add-label needs-review'
 must_block	"$PWD/scripts/hooks/scan-secrets.sh" 'git commit -m probe'
 probe_case	in scanner inherited-env missing other-rejection custom-chain
+fail	"printf piped into grep -q races under pipefail: $race_hit"
 fail	"publication scan did not name $1"
 fail	"publication scan exited $status, expected $expected"
 fail	"publication scan omitted a required finding: $pattern"

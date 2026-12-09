@@ -18,9 +18,9 @@ roles_validate() { # root file; absent override files are empty layers
     case "$seen" in *" $station "*) roles_error "$file:$n: duplicate station $station"; return 2 ;; esac
     seen="$seen$station "
     case "$cli" in claude|codex|opencode|manual) ;; *) roles_error "$file:$n: unknown CLI $cli"; return 2 ;; esac
-    if ! printf '%s\n' "$turns" | LC_ALL=C grep -Eq '^(-|[1-9][0-9]{0,5})$' \
-      || ! printf '%s\n' "$budget" | LC_ALL=C grep -Eq '^(-|[0-9]{1,6}(\.[0-9]{1,6})?)$' \
-      || ! printf '%s\n' "$seconds" | LC_ALL=C grep -Eq '^(-|[1-9][0-9]{0,5})$'; then
+    if ! LC_ALL=C grep -Eq '^(-|[1-9][0-9]{0,5})$' <<< "$turns" \
+      || ! LC_ALL=C grep -Eq '^(-|[0-9]{1,6}(\.[0-9]{1,6})?)$' <<< "$budget" \
+      || ! LC_ALL=C grep -Eq '^(-|[1-9][0-9]{0,5})$' <<< "$seconds"; then
       roles_error "$file:$n: invalid numeric max-turns, budget-usd or timeout-s"; return 2
     fi
     case "$profile" in /*|..|../*|*/../*|*/..|-) roles_error "$file:$n: profile must be a project-relative file"; return 2 ;; esac

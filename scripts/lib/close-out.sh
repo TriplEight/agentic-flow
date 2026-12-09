@@ -30,7 +30,7 @@ close_out_load() { # root doc tmp; read-only, all decisions come from replay
       [ "$(printf '%s' "$stamp" | jq -r .approved)" = "$CLOSE_REV" ] || {
         close_out_error "#$n lacks the approved revision stamp"; return 3;
       }
-      printf '%s\n' "$body" | grep -Fxq "<!-- agentic-flow:topology:$profile -->" || {
+      grep -Fxq "<!-- agentic-flow:topology:$profile -->" <<< "$body" || {
         close_out_error 'legacy or mismatched topology; close out by hand'; return 3;
       }
       journal_context "$body" || return 3
