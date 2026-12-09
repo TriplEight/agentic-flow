@@ -55,7 +55,7 @@ journal_context() { # body; caller retains globals for replay
   IFS=$'\t' read -r JOURNAL_PLAN JOURNAL_STEP JOURNAL_LEGACY JOURNAL_MAX_BOUNCES JOURNAL_BLOCK_AT JOURNAL_INFRA JOURNAL_POLICY <<< "$fields"
   JOURNAL_TOPOLOGY=step-strict
   if [ "$JOURNAL_STEP" = tracker ]; then JOURNAL_TOPOLOGY=tracker
-  elif printf '%s\n' "$1" | grep -Fxq '<!-- agentic-flow:topology:standard -->'; then
+  elif grep -Fxq '<!-- agentic-flow:topology:standard -->' <<< "$1"; then
     JOURNAL_TOPOLOGY=work-standard
   fi
 }
