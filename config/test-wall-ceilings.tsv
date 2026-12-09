@@ -19,5 +19,9 @@ controller:launch	150
 controller:ship	45
 controller:andon	10
 controller:ledger	60
-controller:recovery	1750
+# On 2026-12-08 recovery split into four shards of about a quarter of its former cost each.
+controller:recovery	450
+controller:boundary	450
+controller:failure	500
+controller:limits	450
 controller:status	85
