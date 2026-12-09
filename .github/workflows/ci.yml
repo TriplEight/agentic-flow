@@ -33,6 +33,7 @@ jobs:
   changes:
     name: Detect changes
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     outputs:
       app: ${{ steps.filter.outputs.app }}
       docs: ${{ steps.filter.outputs.docs }}
@@ -94,6 +95,7 @@ jobs:
   secrets-scan:
     name: Secrets scan
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -116,6 +118,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.app == 'true' && needs.changes.outputs.app_cached != 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 95
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -195,6 +198,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.docs == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -216,6 +220,7 @@ jobs:
     needs: [changes, secrets-scan, app, docs]
     if: always()
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
       - name: Assert no upstream job failed or was cancelled
         run: |
