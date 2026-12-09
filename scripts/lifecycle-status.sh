@@ -729,7 +729,7 @@ verify_evidence() { # <tracking-url> <pr-url or source> <tracking-body> <topolog
 if [ "$VALIDATE_DOC_STATUS" = true ]; then
   [ -n "$DOC" ] || { echo 'error: --validate-doc-status requires --doc' >&2; exit 2; }
   parsed=$(status_fields "$DOC")
-  if printf '%s\n' "$parsed" | grep -q '^ERROR'; then
+  if grep -q '^ERROR' <<< "$parsed"; then
     printf '%s\n' "$parsed" | grep '^ERROR' >&2
     exit 1
   fi
@@ -839,9 +839,9 @@ check_doc() { # <doc>
   esac
   issue_body=$(printf '%s' "$state_json" | jq -r '.body // empty')
   topology=legacy
-  if printf '%s\n' "$issue_body" | grep -Fxq '<!-- agentic-flow:topology:standard -->'; then
+  if grep -Fxq '<!-- agentic-flow:topology:standard -->' <<< "$issue_body"; then
     topology=standard
-  elif printf '%s\n' "$issue_body" | grep -Fxq '<!-- agentic-flow:topology:strict -->'; then
+  elif grep -Fxq '<!-- agentic-flow:topology:strict -->' <<< "$issue_body"; then
     topology=strict
   fi
   if [ "$topology" = standard ]; then

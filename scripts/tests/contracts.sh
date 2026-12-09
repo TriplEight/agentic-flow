@@ -441,14 +441,14 @@ ci_job_step() { # <workflow> <job> <step name>
   ' "$1"
 }
 
-ci_app_cache_tests() (
-  local workflow=$1 checkout key restore report marker save body source result
+ci_app_cache_tests() ( # <workflow> <job that gates the App checks> <job that records the green result>
+  local workflow=$1 gate_job=$2 green_job=$3 checkout key restore report marker save body source result
   checkout=$(ci_job_step "$workflow" changes Checkout)
   key=$(ci_job_step "$workflow" changes 'Compute App input key')
   restore=$(ci_job_step "$workflow" changes 'Restore green App result')
   report=$(ci_job_step "$workflow" changes 'Report reused App checks')
-  marker=$(ci_job_step "$workflow" app 'Record green App result')
-  save=$(ci_job_step "$workflow" app 'Save green App result')
+  marker=$(ci_job_step "$workflow" "$green_job" 'Record green App result')
+  save=$(ci_job_step "$workflow" "$green_job" 'Save green App result')
   if ! grep -q 'uses: actions/checkout@' <<< "$checkout" || grep -q '^[[:space:]]*ref:' <<< "$checkout"; then
     fail "$workflow changes job must use the default PR merge checkout"
   fi
@@ -466,7 +466,7 @@ ci_app_cache_tests() (
     || fail "$workflow saves a cache entry with the wrong key"
   grep -Fxq "        if: success() && steps.app_green.outcome == 'success'" <<< "$save" \
     || fail "$workflow could save after an App failure"
-  awk '/^  app:/ { app=1 } /^  docs:/ { app=0 }
+  awk -v job="  $green_job:" '$0 == job { app=1; next } /^  [^ ]/ { app=0 }
     app && /^      - name:/ { before=last; last=$0 }
     END { exit !(before ~ /Record green App result$/ && last ~ /Save green App result$/) }
   ' "$workflow" || fail "$workflow saves the green result before App checks finish"
@@ -512,7 +512,7 @@ ci_app_cache_tests() (
   for result in skipped failure cancelled; do
     body=$(ci_job_step "$workflow" ci-gate 'Assert no upstream job failed or was cancelled' \
       | sed -n '/^        run: |$/,$s/^          //p' \
-      | sed -e "s/\${{ needs\.app\.result }}/$result/g" -e 's/${{ needs\.[a-z-]*\.result }}/success/g')
+      | sed -e "s/\${{ needs\.$gate_job\.result }}/$result/g" -e 's/${{ needs\.[a-z-]*\.result }}/success/g')
     case "$result" in
       skipped) bash -e -c "$body" || fail "$workflow rejected a skipped App job" ;;
       *) if bash -e -c "$body" >/dev/null; then fail "$workflow accepted an App job that ended in $result"; fi ;;
@@ -528,8 +528,8 @@ if [ -f "$ROOT/scripts/export.sh" ]; then
   else
     ci_app_key_tests
     ci_bookkeeping_check "$ci_active" "$ci_template" "$TMP/ci-bookkeeping"
-    ci_app_cache_tests "$ci_active"
-    ci_app_cache_tests "$ci_template"
+    ci_app_cache_tests "$ci_active" test app-green
+    ci_app_cache_tests "$ci_template" app app
     ci_bad="$TMP/ci-invalid"
     mkdir -p "$ci_bad"
     for ci_mutation in payload drift gate result readers; do
@@ -550,7 +550,7 @@ if [ -f "$ROOT/scripts/export.sh" ]; then
           ;;
         gate)
           ci_probe_active="$ci_bad/active"
-          sed 's/needs: \[changes, secrets-scan, app, docs\]/needs: [changes, secrets-scan, app]/' \
+          sed 's/needs: \[\(.*\), docs\]/needs: [\1]/' \
             "$ci_active" > "$ci_probe_active"
           ci_expected='does not match its actual job set'
           ;;
@@ -662,7 +662,7 @@ wall_ceiling_tests
 
 # Scenario 10: exercise the full dispatcher with small, independent shard bodies.
 parallel_shard_tests() (
-  local fixture="$TMP/parallel-shards" status=0 group shard count selection actual expected
+  local fixture="$TMP/parallel-shards" status=0 group shard count selection actual expected runner i
   mkdir -p "$fixture/scripts/tests" "$fixture/bin" "$fixture/roots"
   link_test_budgets "$fixture"
   cat "$ROOT/scripts/self-test.sh" > "$fixture/scripts/self-test.sh"
@@ -708,6 +708,11 @@ record_fixture() {
       done
       ;;
     failure:hooks) fail 'injected hooks shard failure' ;;
+    hang:hooks)
+      sleep 300 &
+      echo "$!" > "$ROOT/hang-child"
+      wait
+      ;;
     budget:export|budget:contracts|budget:hooks)
       for ((i=0; i<80; i++)); do measure_event fixture_file_copy; done
       ;;
@@ -756,7 +761,7 @@ SHARD_PROBE
   grep -q "full mode made 240 fixture file copies; limit $(fixture_budget_limit full)" "$fixture/out" || fail 'parallel dispatcher missed the combined copy budget'
   [ "$(cost_count "$fixture/events" source_snapshot_copy)" -eq 1 ] || fail 'parallel dispatcher duplicated the source snapshot'
 
-  expected='export contracts upgrade hooks plan-to-issues lifecycle stations/launch stations/verify stations/handoff stations/packet controller/launch controller/ship controller/andon controller/ledger controller/recovery controller/status '
+  expected='export contracts upgrade hooks plan-to-issues lifecycle stations/launch stations/verify stations/handoff stations/packet controller/launch controller/ship controller/andon controller/ledger controller/recovery controller/boundary controller/failure controller/limits controller/status '
   for selection in 1 default; do
     if [ "$selection" = 1 ]; then parallel_probe 0 pass --jobs 1
     else parallel_probe 0 pass; fi
@@ -768,6 +773,37 @@ SHARD_PROBE
         || fail "parallel shards shared a fixture directory or process (field $group)"
     done
   done
+  # A shard that outlives three times its wall ceiling is killed with its children.
+  rm -f "$fixture/config/test-wall-ceilings.tsv" "$fixture/hang-child"
+  awk -F '\t' -v OFS='\t' '$1 == "hooks" { $2 = 1 } { print }' \
+    "$ROOT/config/test-wall-ceilings.tsv" > "$fixture/config/test-wall-ceilings.tsv"
+  parallel_probe 1 hang --jobs 2
+  grep -q 'self-test failed: shard hooks exceeded its hard limit of 3 seconds (3 x wall ceiling 1)' "$fixture/out" \
+    || fail 'parallel dispatcher did not report the hard limit of a hung shard'
+  grep -q 'fixture shard hooks started' "$fixture/out" || fail 'parallel dispatcher dropped the partial log of a hung shard'
+  grep -q 'fixture shard controller/status finished' "$fixture/out" || fail 'parallel dispatcher stopped after a hung shard'
+  [ -s "$fixture/hang-child" ] || fail 'hung shard fixture did not start a child'
+  ! kill -0 "$(cat "$fixture/hang-child")" 2>/dev/null \
+    || fail 'parallel dispatcher left a child of a hung shard running'
+  # TERM to the runner must also stop shards, which run in their own sessions.
+  rm -f "$fixture/config/test-wall-ceilings.tsv" "$fixture/hang-child" "$fixture/roots/"*
+  awk -F '\t' -v OFS='\t' '$1 == "hooks" { $2 = 100 } { print }' \
+    "$ROOT/config/test-wall-ceilings.tsv" > "$fixture/config/test-wall-ceilings.tsv"
+  : > "$fixture/events"
+  PATH="$fixture/bin:$PATH" SHARD_PROBE=hang AGENTIC_TEST_JOBS='' AGENTIC_MEASURE_EVENTS="$fixture/events" \
+    "$fixture/scripts/self-test.sh" --full --jobs 2 > "$fixture/out" 2>&1 &
+  runner=$!
+  for ((i=0; i<300; i++)); do
+    [ -s "$fixture/hang-child" ] && break
+    sleep 0.1
+  done
+  [ -s "$fixture/hang-child" ] || fail 'hung shard fixture did not start a child before TERM'
+  kill -TERM "$runner"
+  status=0
+  wait "$runner" || status=$?
+  [ "$status" -ne 0 ] || fail 'parallel dispatcher exited zero after TERM'
+  ! kill -0 "$(cat "$fixture/hang-child")" 2>/dev/null \
+    || fail 'parallel dispatcher left a shard child running after TERM'
   for selection in 0 -1 '' 1x; do parallel_probe 2 invalid --jobs "$selection"; done
   parallel_probe 2 invalid --jobs
 )
@@ -1162,9 +1198,12 @@ SH
   printf '#!/usr/bin/env bash\n:\n' > "$GATE_FIX/scripts/probe.sh"
   gate_make "$gate_copy_limit" || { cat "$TMP/gate.out" >&2; fail 'ship-gate rejected a passing exported suite'; }
   grep -qx -- '--full --all-groups' "$TMP/gate.calls" || fail 'ship-gate did not run the exported full suite'
-  # CI keeps the costly exported suite as a separate step after everyday tests.
-  awk '/run: make test$/ { test=NR } /run: make ship-gate$/ { gate=NR } END { exit !(test && gate>test) }' \
-    "$ROOT/.github/workflows/ci.yml" || fail 'CI does not run ship-gate after make test'
+  # CI runs the export smoke check in its own job; the full exported suite stays local.
+  awk '/^  [^ ]/ { job=$1 } /run: make test$/ && job == "test:" { test=1 }
+    /run: make export-smoke$/ && job == "export-smoke:" { smoke=1 }
+    /run: make ship-gate$/ { gate=1 } END { exit !(test && smoke && !gate) }' \
+    "$ROOT/.github/workflows/ci.yml" || fail 'CI does not run make test and export-smoke in separate jobs without ship-gate'
+  grep -q '^export-smoke:' "$ROOT/Makefile" || fail 'Makefile lacks the export-smoke target'
   grep -q '^#ship-gate:' "$ROOT/templates/harness/Makefile" \
     || fail 'template Makefile does not document the optional ship-gate target'
 
@@ -1210,10 +1249,10 @@ SH
   # lets the subshell finish and exit cleanly before anything greps it.
   CEILING_FIXTURE="$TMP/ceiling-fixture"
   scaffold_ceiling_out=$(run_ceiling_snippet "$CEILING_FIXTURE" yes)
-  printf '%s\n' "$scaffold_ceiling_out" | grep -q "planner static role bundle exceeds" \
+  grep -q "planner static role bundle exceeds" <<< "$scaffold_ceiling_out" \
     || fail "role-bundle ceiling did not fire for an oversized CLAUDE.md inside the scaffold repo"
   exported_ceiling_out=$(run_ceiling_snippet "$CEILING_FIXTURE" no)
-  printf '%s\n' "$exported_ceiling_out" | grep -q "planner static role bundle exceeds" \
+  grep -q "planner static role bundle exceeds" <<< "$exported_ceiling_out" \
     && fail "role-bundle ceiling fired in an exported project (scripts/export.sh absent) — adopters must be allowed real project content of any size"
   rm -rf "$CEILING_FIXTURE"
 fi
@@ -1434,9 +1473,9 @@ workflow_reject() { # <description> <expected diagnostic>
   local output status=0
   output=$(workflow_load "$WORKFLOW_FIX" 2>&1) || status=$?
   [ "$status" -ne 0 ] || fail "workflow accepted $1"
-  printf '%s\n' "$output" | grep -Eq 'workflow.tsv:[0-9]+:' \
+  grep -Eq 'workflow.tsv:[0-9]+:' <<< "$output" \
     || fail "workflow diagnostic omitted file and line: $output"
-  printf '%s\n' "$output" | grep -Fq "$2" || fail "workflow diagnostic: $output"
+  grep -Fq "$2" <<< "$output" || fail "workflow diagnostic: $output"
 }
 for defect in spaces trailing unknown-label duplicate unreachable missing-state self-loop role requirement; do
   case "$defect" in
@@ -2019,6 +2058,11 @@ invalid_tokens=$(printf '%s\n%s\n%s\n' '${{ matrix.node }}' '{project_name}' \
   "$(printf '{%sproject-name}%s' '{' '}')")
 ! grep -Eq "$TOKEN_RE" <<< "$invalid_tokens" \
   || fail "TOKEN_RE accepted invalid placeholder fixtures"
+# The same race hides in any shell file: no printf/echo may feed a quiet or first-match grep.
+race_re='(printf|echo)\b[^|]*\|[[:space:]]*(LC_ALL=C[[:space:]]+)?grep\b.*[[:space:]](-[A-Za-z]*q|--quiet|--silent|-m)'
+race_hit=$(find "$ROOT/scripts" -path "$ROOT/scripts/tests/fixtures" -prune -o -name '*.sh' -print \
+  | LC_ALL=C sort | xargs grep -HnE "$race_re" || true)
+[ -z "$race_hit" ] || fail "printf piped into grep -q races under pipefail: $race_hit"
 
 grep -Eq '^ADOPTION\.md[[:space:]]+ADOPTION\.md[[:space:]]+core[[:space:]]+preserve[[:space:]]+export$' \
   "$ROOT/config/payload.tsv" \
@@ -2191,11 +2235,11 @@ ensemble_block=$(awk '
   inblock { print }
 ' "$ROOT/METHODOLOGY.md")
 [ -n "$ensemble_block" ] || fail "METHODOLOGY.md §8 has no multi-reviewer ensemble entry"
-printf '%s' "$ensemble_block" | grep -qi 'not a vote' \
+grep -qi 'not a vote' <<< "$ensemble_block" \
   || fail "the ensemble entry does not say aggregation is not a vote"
-printf '%s' "$ensemble_block" | grep -qi 'blind spot' \
+grep -qi 'blind spot' <<< "$ensemble_block" \
   || fail "the ensemble entry does not name the correlated-blind-spot failure mode"
-printf '%s' "$ensemble_block" | grep -q 'sev:' \
+grep -q 'sev:' <<< "$ensemble_block" \
   && fail "the ensemble entry restates the severity labels instead of routing to METHODOLOGY.md §5"
 
 # Legacy hook scripts remain in the payload for adopters pending migration.

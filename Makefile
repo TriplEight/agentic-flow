@@ -24,7 +24,7 @@ test:           ## full test suite
 # END SHARED SHELL GATE
 
 test-one:       ## one harness group: F=controller|stations supports S=tag[,tag]
-	@[ -n "$(F)" ] || { echo "usage: make test-one F=export|contracts|hooks|plan-to-issues|lifecycle|upgrade|stations|controller [S=tag[,tag] (controller: launch,ledger,recovery,ship,andon,status; stations: launch,packet,verify,handoff)]" >&2; exit 2; }
+	@[ -n "$(F)" ] || { echo "usage: make test-one F=export|contracts|hooks|plan-to-issues|lifecycle|upgrade|stations|controller [S=tag[,tag] (controller: launch,ledger,recovery,boundary,failure,limits,ship,andon,status; stations: launch,packet,verify,handoff)]" >&2; exit 2; }
 	@if [ "$(origin S)" = "command line" ]; then \
 	  { [ "$(F)" = controller ] || [ "$(F)" = stations ]; } || { echo "S= is valid only with F=controller or F=stations" >&2; exit 2; }; \
 	  scripts/self-test.sh --only "$(F)" --scenario "$(S)"; \
@@ -32,9 +32,19 @@ test-one:       ## one harness group: F=controller|stations supports S=tag[,tag]
 
 .PHONY: ship-gate
 # The fresh exported runner receives --full --all-groups, regardless of Git scope.
-ship-gate:      ## full exported regression suite and scaffold shell lint (close-out / CI)
+ship-gate:      ## full exported regression suite and scaffold shell lint (close-out)
 	@scripts/self-test.sh --ship-gate
 	@scripts/shell-inventory.sh --lint
+
+.PHONY: export-smoke
+# `make check` already runs `self-test.sh --fast`, so one call covers both gates.
+export-smoke:   ## export to a temp dir and run the fast gate there (CI)
+	@set -e; tmp=$$(mktemp -d "$${TMPDIR:-/tmp}/agentic-flow-export-smoke.XXXXXX"); \
+	trap 'rm -rf "$$tmp"' EXIT; \
+	scripts/export.sh "$$tmp/export" >/dev/null; \
+	git -C "$$tmp/export" init -q --template=; \
+	make -C "$$tmp/export" check; \
+	echo "export smoke ok"
 
 build:          ## production build
 	@set -e; tmp=$$(mktemp -d "$${TMPDIR:-/tmp}/agentic-flow-build.XXXXXX"); \
