@@ -756,7 +756,7 @@ SHARD_PROBE
   grep -q "full mode made 240 fixture file copies; limit $(fixture_budget_limit full)" "$fixture/out" || fail 'parallel dispatcher missed the combined copy budget'
   [ "$(cost_count "$fixture/events" source_snapshot_copy)" -eq 1 ] || fail 'parallel dispatcher duplicated the source snapshot'
 
-  expected='export contracts upgrade hooks plan-to-issues lifecycle stations/launch stations/verify stations/handoff stations/packet controller/launch controller/ship controller/andon controller/ledger controller/recovery controller/status '
+  expected='export contracts upgrade hooks plan-to-issues lifecycle stations/launch stations/verify stations/handoff stations/packet controller/launch controller/ship controller/andon controller/ledger controller/recovery controller/boundary controller/failure controller/limits controller/status '
   for selection in 1 default; do
     if [ "$selection" = 1 ]; then parallel_probe 0 pass --jobs 1
     else parallel_probe 0 pass; fi
