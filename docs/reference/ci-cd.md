@@ -70,6 +70,9 @@ secrets-scan  (never filtered — always runs)
    hit with a valid source run reference and reports that source in the run summary. A miss
    or a key, cache, or source-reference error runs App checks. The current head still needs
    a green CI gate and final approval.
+   This repository's own `.github/workflows/ci.yml` splits App into two parallel jobs:
+   `test` runs `make test` and `ship-gate` runs `make ship-gate`. A third job,
+   `app-green`, saves the green result only after both pass. `ci-gate` checks all three.
 2. **Per-area jobs** run when their change flag is true. App also requires a cache miss
    or an unusable cache result.
 3. **`secrets-scan`** — scans the PR diff range (`base…head`) for **verified** leaked

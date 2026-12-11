@@ -15,6 +15,7 @@ fail	"stations markers '$actual', expected '$1'"
 fail	"stations scenario block '$block' never executed"
 fail	"stations selector returned $status expected $expected: $(cat "$fixture/err")"
 fail	"unknown stations scenario block at call site: $2:$1"
+fail	'CI must run make test and make ship-gate as separate jobs that app-green needs'
 fail	'Codex home config.toml must stay empty'
 fail	'Codex home profile file differs from the installed profile'
 fail	'Makefile accepted an empty stations selector'
@@ -308,7 +309,7 @@ packet_run	13 --station executor --json
 station_run	2 1 submit --as executor --head "$STATION_A" --body-file "$TMP/oversize-comment"
 fail	"$change did not change the App key"
 fail	"$workflow App job ignores the cache verdict"
-fail	"$workflow accepted an App job that ended in $result"
+fail	"$workflow accepted a $gate_job job that ended in $result"
 fail	"$workflow accepted an empty green marker"
 fail	"$workflow accepts a cache hit without source evidence"
 fail	"$workflow cache lookup errors fail the changes job"
@@ -318,7 +319,7 @@ fail	"$workflow could save after an App failure"
 fail	"$workflow does not compute the App key"
 fail	"$workflow does not identify the reused run and attempt"
 fail	"$workflow emitted a cache hit for an empty marker"
-fail	"$workflow rejected a skipped App job"
+fail	"$workflow rejected a skipped $gate_job job"
 fail	"$workflow restores a cache entry with the wrong key"
 fail	"$workflow saves a cache entry with the wrong key"
 fail	"$workflow saves the green result before App checks finish"

@@ -441,14 +441,15 @@ ci_job_step() { # <workflow> <job> <step name>
   ' "$1"
 }
 
-ci_app_cache_tests() (
-  local workflow=$1 checkout key restore report marker save body source result
+ci_app_cache_tests() ( # <workflow> <job holding the green-result steps> <ci-gate-enforced job>...
+  local workflow=$1 green_job=$2 gate_job checkout key restore report marker save body source result
+  shift 2
   checkout=$(ci_job_step "$workflow" changes Checkout)
   key=$(ci_job_step "$workflow" changes 'Compute App input key')
   restore=$(ci_job_step "$workflow" changes 'Restore green App result')
   report=$(ci_job_step "$workflow" changes 'Report reused App checks')
-  marker=$(ci_job_step "$workflow" app 'Record green App result')
-  save=$(ci_job_step "$workflow" app 'Save green App result')
+  marker=$(ci_job_step "$workflow" "$green_job" 'Record green App result')
+  save=$(ci_job_step "$workflow" "$green_job" 'Save green App result')
   if ! grep -q 'uses: actions/checkout@' <<< "$checkout" || grep -q '^[[:space:]]*ref:' <<< "$checkout"; then
     fail "$workflow changes job must use the default PR merge checkout"
   fi
@@ -466,7 +467,7 @@ ci_app_cache_tests() (
     || fail "$workflow saves a cache entry with the wrong key"
   grep -Fxq "        if: success() && steps.app_green.outcome == 'success'" <<< "$save" \
     || fail "$workflow could save after an App failure"
-  awk '/^  app:/ { app=1 } /^  docs:/ { app=0 }
+  awk -v job="  $green_job:" '/^  [^ ]/ { app=($0==job) }
     app && /^      - name:/ { before=last; last=$0 }
     END { exit !(before ~ /Record green App result$/ && last ~ /Save green App result$/) }
   ' "$workflow" || fail "$workflow saves the green result before App checks finish"
@@ -509,14 +510,16 @@ ci_app_cache_tests() (
   bash -e -c "$body" 2>/dev/null && fail "$workflow accepted an empty green marker"
   [ ! -s "$GITHUB_OUTPUT" ] || fail "$workflow emitted a cache hit for an empty marker"
 
-  for result in skipped failure cancelled; do
-    body=$(ci_job_step "$workflow" ci-gate 'Assert no upstream job failed or was cancelled' \
-      | sed -n '/^        run: |$/,$s/^          //p' \
-      | sed -e "s/\${{ needs\.app\.result }}/$result/g" -e 's/${{ needs\.[a-z-]*\.result }}/success/g')
-    case "$result" in
-      skipped) bash -e -c "$body" || fail "$workflow rejected a skipped App job" ;;
-      *) if bash -e -c "$body" >/dev/null; then fail "$workflow accepted an App job that ended in $result"; fi ;;
-    esac
+  for gate_job in "$@"; do
+    for result in skipped failure cancelled; do
+      body=$(ci_job_step "$workflow" ci-gate 'Assert no upstream job failed or was cancelled' \
+        | sed -n '/^        run: |$/,$s/^          //p' \
+        | sed -e "s/\${{ needs\.$gate_job\.result }}/$result/g" -e 's/${{ needs\.[a-z-]*\.result }}/success/g')
+      case "$result" in
+        skipped) bash -e -c "$body" || fail "$workflow rejected a skipped $gate_job job" ;;
+        *) if bash -e -c "$body" >/dev/null; then fail "$workflow accepted a $gate_job job that ended in $result"; fi ;;
+      esac
+    done
   done
 )
 
@@ -528,8 +531,8 @@ if [ -f "$ROOT/scripts/export.sh" ]; then
   else
     ci_app_key_tests
     ci_bookkeeping_check "$ci_active" "$ci_template" "$TMP/ci-bookkeeping"
-    ci_app_cache_tests "$ci_active"
-    ci_app_cache_tests "$ci_template"
+    ci_app_cache_tests "$ci_active" app-green test ship-gate app-green
+    ci_app_cache_tests "$ci_template" app app
     ci_bad="$TMP/ci-invalid"
     mkdir -p "$ci_bad"
     for ci_mutation in payload drift gate result readers; do
@@ -550,13 +553,13 @@ if [ -f "$ROOT/scripts/export.sh" ]; then
           ;;
         gate)
           ci_probe_active="$ci_bad/active"
-          sed 's/needs: \[changes, secrets-scan, app, docs\]/needs: [changes, secrets-scan, app]/' \
+          sed 's/needs: \[changes, secrets-scan, test, ship-gate, app-green, docs\]/needs: [changes, secrets-scan, test, ship-gate, app-green]/' \
             "$ci_active" > "$ci_probe_active"
           ci_expected='does not match its actual job set'
           ;;
         result)
           ci_probe_active="$ci_bad/active"
-          sed 's/needs\.docs\.result/needs.app.result/' "$ci_active" > "$ci_probe_active"
+          sed 's/needs\.docs\.result/needs.test.result/' "$ci_active" > "$ci_probe_active"
           ci_expected="ci-gate loop does not assert on job 'docs'"
           ;;
         readers)
@@ -1162,9 +1165,14 @@ SH
   printf '#!/usr/bin/env bash\n:\n' > "$GATE_FIX/scripts/probe.sh"
   gate_make "$gate_copy_limit" || { cat "$TMP/gate.out" >&2; fail 'ship-gate rejected a passing exported suite'; }
   grep -qx -- '--full --all-groups' "$TMP/gate.calls" || fail 'ship-gate did not run the exported full suite'
-  # CI keeps the costly exported suite as a separate step after everyday tests.
-  awk '/run: make test$/ { test=NR } /run: make ship-gate$/ { gate=NR } END { exit !(test && gate>test) }' \
-    "$ROOT/.github/workflows/ci.yml" || fail 'CI does not run ship-gate after make test'
+  # CI runs the costly exported suite in its own job, parallel to everyday tests.
+  awk '/^  [^ ]/ { job=$1 }
+    job=="test:" && /run: make test$/ { test=1 }
+    job=="test:" && /make ship-gate/ { shared=1 }
+    job=="ship-gate:" && /run: make ship-gate$/ { gate=1 }
+    job=="app-green:" && /^    needs: \[changes, test, ship-gate\]$/ { green=1 }
+    END { exit !(test && gate && green && !shared) }' \
+    "$ROOT/.github/workflows/ci.yml" || fail 'CI must run make test and make ship-gate as separate jobs that app-green needs'
   grep -q '^#ship-gate:' "$ROOT/templates/harness/Makefile" \
     || fail 'template Makefile does not document the optional ship-gate target'
 
